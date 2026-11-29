@@ -16,7 +16,10 @@ GOLDEN = reconciliacao.ROOT / "tests/golden_data/zarc/edicoes_20260923"
 MANIFEST = json.loads((GOLDEN / "manifest.json").read_bytes())
 ORACLE = json.loads((GOLDEN / "oracle.json").read_bytes())
 RESOURCES = {resource["family"].split(":", 1)[1]: resource for resource in MANIFEST["resources"]}
-ROTULOS_PUBLICADOS_DEPOIS_DOS_GOLDENS = {"Tomate industrial": "tomate_industrial"}
+ROTULOS_PUBLICADOS_DEPOIS_DOS_GOLDENS = {
+    "Melão": "melao",
+    "Tomate industrial": "tomate_industrial",
+}
 
 
 def servir(monkeypatch: pytest.MonkeyPatch, resource: dict[str, Any]) -> dict[str, list[str]]:

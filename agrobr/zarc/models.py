@@ -101,6 +101,7 @@ _CULTURAS_PERENES: dict[str, str] = {
     "Maçã Implantação": "maca_implantacao",
     "Maçã Produção": "maca",
     "Melancia": "melancia",
+    "Melão": "melao",
     "Milheto": "milheto",
     "Nectarina Implantação Indústria": "nectarina_industria_implantacao",
     "Nectarina Implantação Mesa": "nectarina_mesa_implantacao",

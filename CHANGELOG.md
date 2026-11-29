@@ -7,6 +7,10 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Unreleased]
 
+### Added
+
+- **ZARC, melão** — `zarc.culturas()` passa a ter 109 culturas, com `melao`, publicado pelas Portarias 420 e 421, de 17/11/2026, na tábua perene, como olerícola (irrigado, irrigado semi-protegido, sequeiro e sequeiro semi-protegido; 27 UFs). Antes, a cultura aparecia em `culturas_observadas`, mas ficava fora do catálogo.
+
 ### Changed
 
 - **ci** — no teste semanal, `unidades_conservacao_federais` sai como indisponibilidade conhecida quando o geoserver da INDE (`geoservicos.inde.gov.br`), que serve os limites do ICMBio, derruba a conexão (`httpx.ReadError`), como faz desde 20 de novembro de 2026 em qualquer versão de TLS; antes, o dataset contava como falha a cada execução. Outro erro, como timeout ou HTTP 5xx, continua reprovando.
