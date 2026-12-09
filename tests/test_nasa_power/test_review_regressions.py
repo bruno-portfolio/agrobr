@@ -151,10 +151,10 @@ async def test_real_transport_receipts_preserved_across_blocks():
             0, 0, date(2023, 1, 1), date(2024, 1, 2), parameters=["PS"]
         )
     assert len(result.receipts) == 2
-    assert "start=20230101&end=20231231" in result.receipts[0].request_url
-    assert "start=20240101&end=20240102" in result.receipts[1].request_url
+    assert "start=20230101&end=20230101" in result.receipts[0].request_url
+    assert "start=20230102&end=20240102" in result.receipts[1].request_url
     assert result.receipts[0].acquired_at <= result.receipts[1].acquired_at
-    assert set(result["properties"]["parameter"]["PS"]) == {"20230101", "20240101"}
+    assert set(result["properties"]["parameter"]["PS"]) == {"20230101", "20230102"}
     with patch.object(client, "fetch_daily", new_callable=AsyncMock, return_value=result):
         _, meta = await api.clima_ponto(
             0, 0, "2023-01-01", "2024-01-02", parameters=["PS"], return_meta=True

@@ -11,11 +11,17 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 - **ZARC, melão** — `zarc.culturas()` passa a ter 109 culturas, com `melao`, publicado pelas Portarias 420 e 421, de 17/11/2026, na tábua perene, como olerícola (irrigado, irrigado semi-protegido, sequeiro e sequeiro semi-protegido; 27 UFs). Antes, a cultura aparecia em `culturas_observadas`, mas ficava fora do catálogo.
 
+### Improved
+
+- **NASA POWER, período longo em duas requisições** — `clima_ponto` pedia blocos de 365 dias: 28 requisições para 1999–2026, cerca de 55 s por ponto com o intervalo de 1 s entre pedidos. A NASA POWER entrega décadas numa requisição só, e o período longo passa a sair em no máximo duas: o histórico numa e, na outra, o último ano até `fim`, a partir de 365 dias antes de `fim` ou de hoje, o que vier primeiro, onde ficam o GEOS-IT e o FLASHFlux. Até 366 dias, inclusive um ano bissexto inteiro, segue uma requisição só, como antes. Para 1999-01-01 a 2026-11-30 num ponto de MT, os dados saem idênticos, em 5 s, e `fontes_por_bloco` passa a ter 2 blocos. `periodos_baixa_latencia` continua restrito ao último ano, mas cobre a janela recente inteira, de 366 dias, com `exato` falso (de 30/11/2025 a 30/11/2026, contra 25/12/2025 a 30/11/2026 com os blocos antigos); com os blocos antigos, o último bloco às vezes era curto o bastante para o trecho sair exato.
+
 ### Changed
 
 - **ci** — no teste semanal, `unidades_conservacao_federais` sai como indisponibilidade conhecida quando o geoserver da INDE (`geoservicos.inde.gov.br`), que serve os limites do ICMBio, derruba a conexão (`httpx.ReadError`), como faz desde 20 de novembro de 2026 em qualquer versão de TLS; antes, o dataset contava como falha a cada execução. Outro erro, como timeout ou HTTP 5xx, continua reprovando.
 
 ### Fixed
+
+- **NASA POWER, período longo com `fim` no futuro** — `clima_ponto` com mais de 365 dias e `fim` depois de hoje pedia blocos inteiros no futuro, a que a NASA POWER responde HTTP 500, e a chamada levantava `SourceUnavailableError` (de 20/12/2025 a 31/12/2026, por exemplo). Agora sai até o último dia publicado, como o período curto.
 
 - **ANEC, site novo** — em novembro de 2026 a ANEC migrou o site para WordPress, e a listagem dos boletins (busca por categoria anual no `__NEXT_DATA__`) passou a responder 404, o que derrubava `embarques_anec`, `embarques_mensais_anec`, `comparacao_anual_anec` e `destinos_anec`. O agrobr agora encontra os boletins no sitemap da biblioteca da ANEC e lê o PDF na página de cada boletim; o parser do PDF não mudou. O site novo publica só o boletim semanal mais recente: pedir uma semana que saiu do site (ex.: `semana=34`) gera `SourceUnavailableError`, e `edicao_id` passa a trazer o slug da página do boletim, no lugar do `cuid` do artigo. O health check da ANEC passa a testar o sitemap, e não a home, que seguia no ar enquanto a listagem estava quebrada (#141).
 

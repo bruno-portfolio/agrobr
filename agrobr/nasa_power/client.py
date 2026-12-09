@@ -15,6 +15,7 @@ from agrobr.http.retry import retry_on_status
 from agrobr.http.settings import get_timeout
 from agrobr.http.user_agents import UserAgentRotator
 from agrobr.nasa_power import models, parser, provenance
+from agrobr.utils.time import hoje
 
 logger = _log.get_logger(__name__)
 
@@ -25,7 +26,7 @@ BASE_URL = URLS[Fonte.NASA_POWER]["daily"]
 TIMEOUT = get_timeout(read=60.0)
 
 
-MAX_DAYS_PER_REQUEST = 365
+DIAS_RECENTES = 366
 
 
 async def _get_json(
@@ -89,9 +90,9 @@ async def fetch_daily(
         params=len(parameters),
     )
 
-    total_days = (end - start).days
+    janelas = _janelas(start, end)
 
-    if total_days <= MAX_DAYS_PER_REQUEST:
+    if len(janelas) == 1:
         params = {
             "parameters": ",".join(parameters),
             "community": "AG",
@@ -113,14 +114,10 @@ async def fetch_daily(
     receipts: list[provenance.Receipt] = []
     blocos: list[provenance.Bloco] = []
 
-    chunk_start = start
-
     async with httpx.AsyncClient(
         timeout=TIMEOUT, headers=UserAgentRotator.get_bot_headers(), follow_redirects=True
     ) as http:
-        while chunk_start <= end:
-            chunk_end = min(chunk_start + timedelta(days=MAX_DAYS_PER_REQUEST - 1), end)
-
+        for chunk_start, chunk_end in janelas:
             params = {
                 "parameters": ",".join(parameters),
                 "community": "AG",
@@ -169,9 +166,22 @@ async def fetch_daily(
                 chunk_end=str(chunk_end),
             )
 
-            chunk_start = chunk_end + timedelta(days=1)
-
     return provenance.FetchResult(merged, tuple(receipts), tuple(blocos))
+
+
+def _janelas(start: date, end: date) -> list[tuple[date, date]]:
+    """Divide o período em histórico e recente, uma requisição para cada.
+
+    A NASA POWER entrega décadas numa requisição só. As fontes de baixa latência (GEOS-IT,
+    FLASHFlux) ficam nos meses mais recentes, e o cabeçalho só lista as fontes da janela
+    inteira; a janela recente, que começa ``DIAS_RECENTES - 1`` dias antes de ``end`` ou de hoje,
+    o que vier primeiro, mantém essas fontes fora do histórico, para que
+    ``periodos_baixa_latencia`` não se estenda à série toda.
+    """
+    recente = min(end, hoje()) - timedelta(days=DIAS_RECENTES - 1)
+    if recente <= start:
+        return [(start, end)]
+    return [(start, recente - timedelta(days=1)), (recente, end)]
 
 
 def _bloco(data: dict[str, Any], start: date, end: date) -> provenance.Bloco:

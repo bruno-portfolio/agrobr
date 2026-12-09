@@ -127,6 +127,52 @@ async def test_blocos_com_fontes_diferentes_juntam_e_guardam_a_fonte_de_cada_um(
         )
     assert resultado["properties"]["parameter"]["PS"] == {"20230101": 97, "20240101": 98}
     assert resultado.blocks == (
-        provenance.Bloco(date(2023, 1, 1), date(2023, 12, 31), ("MERRA2",)),
-        provenance.Bloco(date(2024, 1, 1), date(2024, 1, 2), ("GEOSIT", "MERRA2")),
+        provenance.Bloco(date(2023, 1, 1), date(2023, 1, 1), ("MERRA2",)),
+        provenance.Bloco(date(2023, 1, 2), date(2024, 1, 2), ("GEOSIT", "MERRA2")),
     )
+
+
+@pytest.mark.parametrize(
+    "inicio,fim,janelas",
+    [
+        (date(2026, 1, 1), date(2026, 12, 9), [("20260101", "20261209")]),
+        (date(2015, 1, 1), date(2015, 12, 31), [("20150101", "20151231")]),
+        (date(2024, 1, 1), date(2024, 12, 31), [("20240101", "20241231")]),
+        (date(2026, 1, 1), date(2027, 6, 30), [("20260101", "20270630")]),
+        (
+            date(1999, 1, 1),
+            date(2026, 11, 30),
+            [("19990101", "20251129"), ("20251130", "20261130")],
+        ),
+        (
+            date(1999, 1, 1),
+            date(2027, 6, 30),
+            [("19990101", "20251208"), ("20251209", "20270630")],
+        ),
+    ],
+)
+async def test_periodo_longo_sai_em_historico_e_ultimo_ano(inicio, fim, janelas):
+    def corpo(params):
+        return {
+            "properties": {"parameter": {"PS": {params["start"]: 97}}},
+            "header": {"fill_value": -999.0, "time_standard": "LST", "sources": ["MERRA2"]},
+            "parameters": {"PS": {"units": "kPa"}},
+        }
+
+    with (
+        patch.object(client, "hoje", return_value=date(2026, 12, 9)),
+        patch.object(
+            client, "_get_json", new_callable=AsyncMock, side_effect=lambda p, **_: corpo(p)
+        ) as get_json,
+        sem_excecao(),
+    ):
+        resultado = await client.fetch_daily(0, 0, inicio, fim, parameters=["PS"])
+    pedidos = [(c.args[0]["start"], c.args[0]["end"]) for c in get_json.await_args_list]
+    assert pedidos == janelas
+    assert [(b.inicio, b.fim) for b in resultado.blocks] == [
+        (
+            date.fromisoformat(f"{a[:4]}-{a[4:6]}-{a[6:]}"),
+            date.fromisoformat(f"{z[:4]}-{z[4:6]}-{z[6:]}"),
+        )
+        for a, z in janelas
+    ]
