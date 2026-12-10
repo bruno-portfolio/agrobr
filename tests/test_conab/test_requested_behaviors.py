@@ -208,6 +208,19 @@ async def test_safras_recusa_produto_desconhecido_antes_da_rede(monkeypatch: pyt
     assert "'soja'" in str(erro.value) and "'gergelim'" in str(erro.value)
 
 
+@pytest.mark.parametrize("produto", ["cafe", "Café"])
+async def test_safras_cafe_aponta_para_serie_historica_antes_da_rede(
+    monkeypatch: pytest.MonkeyPatch, produto: str
+):
+    visto = helpers.install_replay_http(
+        monkeypatch, {"requests": []}, Path(helpers.__file__).parent
+    )
+    with helpers.levanta_exatamente(InvalidParameterError, match="boletim de grãos") as erro:
+        await api.safras(produto)
+    assert visto == {"served": [], "unmatched": []}
+    assert "conab.serie_historica('cafe')" in str(erro.value)
+
+
 async def test_balanco_recusa_produto_desconhecido_antes_da_rede(monkeypatch: pytest.MonkeyPatch):
     visto = helpers.install_replay_http(
         monkeypatch, {"requests": []}, Path(helpers.__file__).parent

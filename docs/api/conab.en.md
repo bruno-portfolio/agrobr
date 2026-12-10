@@ -68,6 +68,8 @@ From Oct 2019 to Jan 2022, these six cereals' sheets carry the year in their nam
 
 **Sum of states × BRASIL.** When the sum of the states returned does not match the published BRASIL row beyond rounding (0.05 per state summed, plus 0.05 for BRASIL itself), agrobr issues one warning per crop year and column (`area_plantada`, `producao`) and passes the published figures through. A sheet that lists only some states leaves the others in BRASIL (the coffee series lists 10 or 11); there, only a sum above it is inconsistent. With `uf`, the check is the same, over the state returned. Examples: second-crop corn 2020/21 in the 12th survey of 2021/22 (the 27 states add up to 59,981.5 thousand t, and the published BRASIL is 60,741.6) and wheat 2003/04 from the historical series (the published BRASIL for 2004 does not match the states). `serie_historica` checks each area and production period and column it returns in the same way.
 
+**Coffee.** Coffee is not part of the grain bulletin: `conab.safras('cafe')` raises `InvalidParameterError` before any request, and area, yield and production by state and year come from `conab.serie_historica('cafe')`. The same applies to the other historical-series products not in `produtos()`, such as `cafe_arabica`, `cafe_conilon` and `cana`.
+
 
 **Example:**
 

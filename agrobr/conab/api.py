@@ -626,8 +626,15 @@ async def safras(
     uf = validate_uf(uf)
     produto_normalizado = crops.normalizar_cultura(produto) if isinstance(produto, str) else ""
     if produto_normalizado not in constants.CONAB_PRODUTOS:
+        serie = ""
+        if produto_normalizado in serie_client._PRODUCT_REGISTRY:
+            serie = (
+                f": não sai no boletim de grãos; área, produtividade e produção por UF e ano "
+                f"estão em conab.serie_historica({produto_normalizado!r})"
+            )
         raise InvalidParameterError(
-            f"Produto CONAB {produto!r} inválido. Válidos: {sorted(constants.CONAB_PRODUTOS)}"
+            f"Produto CONAB {produto!r} inválido{serie}. "
+            f"Válidos: {sorted(constants.CONAB_PRODUTOS)}"
         )
     produto = produto_normalizado
     logger.info(

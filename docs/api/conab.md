@@ -68,6 +68,8 @@ De out/2019 a jan/2022, as abas desses seis cereais levam o ano no nome ("Trigo 
 
 **Soma das UFs × BRASIL.** Quando a soma das UFs entregues não fecha com a linha BRASIL publicada além do arredondamento (0,05 por UF somada, mais 0,05 do próprio BRASIL), o agrobr emite um aviso por safra e coluna (`area_plantada`, `producao`) e repassa os números publicados. Planilha que lista só parte das UFs deixa as outras no BRASIL (o café da série lista 10 ou 11); ali, só a soma acima dele é incoerente. Com `uf`, a conferência é a mesma, sobre a UF entregue. Exemplos: milho 2ª safra 2020/21 no 12º levantamento de 2021/22 (as 27 UFs somam 59.981,5 mil t, e o BRASIL publicado é 60.741,6) e trigo 2003/04 pela série histórica (o BRASIL publicado de 2004 não fecha com as UFs). `serie_historica` confere da mesma forma cada período e coluna de área e de produção que entrega.
 
+**Café.** O café não sai no boletim de grãos: `conab.safras('cafe')` levanta `InvalidParameterError` antes da rede, e área, produtividade e produção por UF e ano vêm de `conab.serie_historica('cafe')`. O mesmo vale para os outros produtos da série histórica que não estão em `produtos()`, como `cafe_arabica`, `cafe_conilon` e `cana`.
+
 
 **Exemplo:**
 
