@@ -17,6 +17,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 - **CONAB, café fora do boletim de grãos** — `conab.safras('cafe')` levantava `InvalidParameterError` só com a lista dos produtos do boletim de grãos, sem dizer onde estava o dado. Agora, quando o produto não sai no boletim mas existe na série histórica (`cafe`, `cafe_arabica`, `cafe_conilon`, `cana` e outros), a mensagem aponta para `conab.serie_historica('<produto>')`, que traz área, produtividade e produção por UF e ano. O erro continua saindo antes de qualquer requisição; para produto que também não existe na série histórica, a mensagem não muda.
 
+- **ComexStat, país de destino e de origem à vista** — `comexstat.exportacao` e `comexstat.importacao` ganham docstring, e o `help()` deixa de mostrar só a assinatura: `agregacao="detalhado"` traz `cod_pais` (destino na exportação, origem na importação), `cod_via`, `cod_urf`, `cod_unidade` e `qtd_estatistica`; `pais=` filtra pelo código do MDIC, de 1 a 3 dígitos, nas duas agregações; e `comexstat.dicionario("paises")` traduz o código em nome e ISO alfa-3. Os READMEs (PT e EN) ganham um exemplo de exportação de soja para a China (`pais=160`). Nada mudou no comportamento: o país já vinha desde a 2.0.0, só não estava à vista.
+
 ### Changed
 
 - **ci** — no teste semanal, `unidades_conservacao_federais` sai como indisponibilidade conhecida quando o geoserver da INDE (`geoservicos.inde.gov.br`), que serve os limites do ICMBio, derruba a conexão (`httpx.ReadError`), como faz desde 20 de novembro de 2026 em qualquer versão de TLS; antes, o dataset contava como falha a cada execução. Outro erro, como timeout ou HTTP 5xx, continua reprovando.

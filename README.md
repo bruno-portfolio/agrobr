@@ -165,6 +165,10 @@ from agrobr import comexstat, comtrade
 df = await comexstat.exportacao('soja', ano=2024, agregacao='mensal')
 df = await comexstat.importacao('fertilizantes', ano=2024)
 
+# Destination country: agregacao='detalhado' adds cod_pais (MDIC code); pais= filters by it
+df = await comexstat.exportacao('soja', ano=2024, agregacao='detalhado', pais=160)  # China
+paises = await comexstat.dicionario('paises')   # cod_pais -> name and ISO alpha-3
+
 # Worldwide bilateral trade (UN Comtrade)
 df = await comtrade.comercio('soja', reporter='BR')
 df = await comtrade.trade_mirror('soja', reporter='BR')   # exporter/importer cross-validation

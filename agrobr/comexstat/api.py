@@ -127,6 +127,19 @@ async def exportacao(
     max_linhas: int | None = constants.COMEXSTAT_DEFAULT_MAX_ROWS,
     max_memoria_bytes: int = constants.COMEXSTAT_DEFAULT_MAX_MEMORY_BYTES,
 ) -> DataFrameResult:
+    """Exportações brasileiras do produto em um ano, lidas do arquivo anual do MDIC.
+
+    Args:
+        ano: ``None`` usa o ano anterior ao corrente.
+        agregacao: ``"mensal"`` soma por ano, mês, NCM e UF, sem país.
+            ``"detalhado"`` devolve cada registro publicado, com ``cod_pais``
+            (destino), ``cod_via``, ``cod_urf``, ``cod_unidade`` e ``qtd_estatistica``.
+        pais: Código MDIC do país de destino, de 1 a 3 dígitos, com ou sem zeros
+            à esquerda; nome e ISO não são aceitos. Filtra nas duas agregações.
+            ``dicionario("paises")`` traduz o código em nome e ISO alfa-3.
+        via: Código MDIC da via de transporte (``dicionario("vias")``).
+        urf: Código MDIC da URF de despacho (``dicionario("urfs")``).
+    """
     query.validate_flags(as_polars=as_polars, return_meta=return_meta)
     selected = query.build_query(
         fluxo="exportacao",
@@ -208,6 +221,20 @@ async def importacao(
     max_linhas: int | None = constants.COMEXSTAT_DEFAULT_MAX_ROWS,
     max_memoria_bytes: int = constants.COMEXSTAT_DEFAULT_MAX_MEMORY_BYTES,
 ) -> DataFrameResult:
+    """Importações brasileiras do produto em um ano, lidas do arquivo anual do MDIC.
+
+    Args:
+        ano: ``None`` usa o ano anterior ao corrente.
+        agregacao: ``"mensal"`` soma por ano, mês, NCM e UF, sem país.
+            ``"detalhado"`` devolve cada registro publicado, com ``cod_pais``
+            (origem), ``cod_via``, ``cod_urf``, ``cod_unidade`` e ``qtd_estatistica``.
+            Os dois formatos trazem ``valor_frete_usd`` e ``valor_seguro_usd``.
+        pais: Código MDIC do país de origem, de 1 a 3 dígitos, com ou sem zeros
+            à esquerda; nome e ISO não são aceitos. Filtra nas duas agregações.
+            ``dicionario("paises")`` traduz o código em nome e ISO alfa-3.
+        via: Código MDIC da via de transporte (``dicionario("vias")``).
+        urf: Código MDIC da URF de desembaraço (``dicionario("urfs")``).
+    """
     query.validate_flags(as_polars=as_polars, return_meta=return_meta)
     selected = query.build_query(
         fluxo="importacao",
