@@ -19,6 +19,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 - **ci** — no teste semanal, `unidades_conservacao_federais` sai como indisponibilidade conhecida quando o geoserver da INDE (`geoservicos.inde.gov.br`), que serve os limites do ICMBio, derruba a conexão (`httpx.ReadError`), como faz desde 20 de novembro de 2026 em qualquer versão de TLS; antes, o dataset contava como falha a cada execução. Outro erro, como timeout ou HTTP 5xx, continua reprovando.
 
+- **deps** — o Python mínimo declarado sobe de 3.11 para 3.11.5, exigido pelo soupsieve 4.0. No Python 3.11.0 a 3.11.4, o `pip install agrobr` segue instalando a 2.0.1, a última versão compatível; pedir uma versão mais nova pelo número passa a ser recusado pela versão do Python, e não mais com "No matching distribution found" para o soupsieve.
+
 ### Fixed
 
 - **NASA POWER, período longo com `fim` no futuro** — `clima_ponto` com mais de 365 dias e `fim` depois de hoje pedia blocos inteiros no futuro, a que a NASA POWER responde HTTP 500, e a chamada levantava `SourceUnavailableError` (de 20/12/2025 a 31/12/2026, por exemplo). Agora sai até o último dia publicado, como o período curto.

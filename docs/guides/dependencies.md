@@ -75,7 +75,7 @@ Se uma dependência é útil mas não essencial, vai como **optional extra**.
 
 ## Python
 
-- Mínimo suportado: **Python 3.11**
+- Mínimo suportado: **Python 3.11.5**, exigido pelo soupsieve 4.0
 - Target principal: **Python 3.12**
 - Testado em CI: 3.11, 3.12, 3.13, 3.14
 
