@@ -13,6 +13,17 @@ anterior vem da série histórica do CEPEA, baixada inteira na primeira vez e gu
 no cache (a laranja não tem série; ver [a fonte](../sources/cepea.md#cobertura-e-selecao-das-series)). Etanol é semanal; leite é mensal, com
 `data` no primeiro dia do mês de referência e `praca` por UF.
 
+!!! note "Série histórica em servidor"
+    Em servidor de nuvem ou de integração contínua, o CEPEA pode recusar o download da
+    planilha da série histórica. Nesse caso a função não falha: emite um `UserWarning`
+    `cepea: série histórica de '<produto>' indisponível (...); o resultado traz só o que a
+    página e o cache tinham no período.`, registra o mesmo texto em
+    `MetaInfo.validation_warnings` e devolve a janela recente da página mais o que o cache
+    local já tinha no período pedido. Só levanta `SourceUnavailableError` se o resultado
+    ficar vazio. A janela recente continua funcionando, e os dias da série baixados antes
+    ficam no cache local e continuam sendo devolvidos mesmo quando um download posterior é
+    recusado.
+
 ```python
 async def indicador(
     produto: str,

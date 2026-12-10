@@ -14,6 +14,18 @@ in the cache (oranges have no series; see [the source](../sources/cepea.md#cover
 with `data` set to the first day of the reference month and `praca` identifying
 the state.
 
+!!! note "Historical series on servers"
+    On cloud or continuous integration servers, CEPEA may refuse the download of the
+    historical series spreadsheet. In that case the function does not fail: it emits a
+    `UserWarning` `cepea: série histórica de '<produto>' indisponível (...); o resultado traz
+    só o que a página e o cache tinham no período.` ("historical series unavailable; the
+    result holds only what the page and the cache had for the period"), records the same
+    text in `MetaInfo.validation_warnings`, and returns the page's recent window plus
+    whatever the local cache already held for the requested period. It raises
+    `SourceUnavailableError` only if the result is empty. The recent window keeps working,
+    and series days downloaded earlier stay in the local cache and are still returned even
+    when a later download is refused.
+
 ```python
 async def indicador(
     produto: str,

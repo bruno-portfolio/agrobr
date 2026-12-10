@@ -21,6 +21,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 - **docs, BCB Focus** — a seção de `bcb.focus` passa a dizer que, sem `inicio` nem `max_registros`, a função percorre todo o histórico do indicador, página por página, até a fonte devolver uma página vazia, e que `inicio` vira filtro `Data ge` no servidor. Ganha também a receita da pesquisa mais recente: `inicio` de alguns dias atrás e, no DataFrame, a maior `data` com uma única `base_calculo`, já que a fonte publica as bases 0 e 1 lado a lado. Para a Selic anual com `inicio` de dez dias, a consulta volta em cerca de 2 s, com 50 linhas.
 
+- **docs, CEPEA** — a página da API do CEPEA passa a avisar que, em servidor de nuvem ou de integração contínua, o CEPEA pode recusar o download da planilha da série histórica que `cepea.indicador` usa para o período anterior à janela recente. Nesse caso a função não falha: emite um `UserWarning` com "série histórica de '<produto>' indisponível", registra o mesmo texto em `MetaInfo.validation_warnings` e devolve a janela recente da página mais o que o cache local já tinha no período; só levanta `SourceUnavailableError` se o resultado ficar vazio.
+
 ### Changed
 
 - **ci** — no teste semanal, `unidades_conservacao_federais` sai como indisponibilidade conhecida quando o geoserver da INDE (`geoservicos.inde.gov.br`), que serve os limites do ICMBio, derruba a conexão (`httpx.ReadError`), como faz desde 20 de novembro de 2026 em qualquer versão de TLS; antes, o dataset contava como falha a cada execução. Outro erro, como timeout ou HTTP 5xx, continua reprovando.
