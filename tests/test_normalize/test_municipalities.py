@@ -14,6 +14,7 @@ from agrobr.normalize.municipalities import (
     buscar_municipios,
     coordenada_para_municipio,
     ibge_para_municipio,
+    listar_municipios,
     municipio_para_ibge,
     resolver_municipio,
     total_municipios,
@@ -454,3 +455,29 @@ def test_municipio_para_ibge_sem_uf_recusa_homonimo_como_o_resolver():
         municipio_para_ibge("Bom Jesus", "rs")
         == resolver_municipio("Bom Jesus", "RS")["codigo_ibge"]
     )
+
+
+def test_listar_municipios_da_uf_com_coordenada():
+    municipios = listar_municipios("SP")
+    assert len(municipios) == 645
+    assert {m["uf"] for m in municipios} == {"SP"}
+    assert all(type(m["lat"]) is float and type(m["lon"]) is float for m in municipios)
+    assert municipios == sorted(municipios, key=lambda m: m["nome"])
+
+
+def test_listar_municipios_sem_uf_devolve_todos():
+    assert len(listar_municipios()) == total_municipios()
+
+
+@pytest.mark.parametrize("uf", ["ZZ", "", 35])
+def test_listar_municipios_recusa_uf_invalida(uf):
+    with pytest.raises(InvalidParameterError, match="UF inválida"):
+        listar_municipios(uf)
+
+
+def test_listar_municipios_devolve_copias():
+    primeira = listar_municipios("MT")
+    primeira[0]["lat"] = 0.0
+    primeira.clear()
+    assert listar_municipios("MT")[0]["lat"] != 0.0
+    assert len(listar_municipios("MT")) == 142

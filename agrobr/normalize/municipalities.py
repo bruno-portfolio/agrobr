@@ -213,6 +213,35 @@ def total_municipios() -> int:
     return len(_load_municipios())
 
 
+class MunicipioLocalizado(MunicipioInfo):
+    lat: float
+    lon: float
+
+
+def listar_municipios(uf: str | None = None) -> list[MunicipioLocalizado]:
+    """Municípios com o centroide, de todo o Brasil ou da `uf`, em ordem de nome e, no empate, de UF.
+
+    `lat` e `lon` são o centroide do polígono do município segundo a API de malhas do IBGE,
+    arredondado a 4 casas; um centroide pode cair fora do polígono.
+
+    Raises:
+        InvalidParameterError: `uf` que não é sigla de UF.
+    """
+    sigla = None if uf is None else regions.sigla_uf(uf)
+    municipios: list[MunicipioLocalizado] = [
+        {
+            "codigo_ibge": int(codigo),
+            "nome": str(nome),
+            "uf": str(uf_municipio),
+            "lat": float(lat),
+            "lon": float(lon),
+        }
+        for codigo, nome, uf_municipio, lat, lon in _load_municipios()
+        if sigla is None or uf_municipio == sigla
+    ]
+    return sorted(municipios, key=lambda m: (m["nome"], m["uf"]))
+
+
 @lru_cache(maxsize=1)
 def _build_coord_index() -> tuple[list[float], list[float], list[MunicipioInfo]]:
     lats: list[float] = []
@@ -252,9 +281,11 @@ def coordenada_para_municipio(lat: float, lon: float) -> MunicipioInfo | None:
 
 __all__ = [
     "MunicipioInfo",
+    "MunicipioLocalizado",
     "buscar_municipios",
     "coordenada_para_municipio",
     "ibge_para_municipio",
+    "listar_municipios",
     "municipio_para_ibge",
     "resolver_municipio",
     "total_municipios",

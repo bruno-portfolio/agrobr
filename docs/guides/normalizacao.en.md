@@ -118,6 +118,24 @@ info = coordenada_para_municipio(lat, lon)
 gdf = await sicar.imoveis_geo(info["uf"], municipio=info["nome"])
 ```
 
+The opposite path, municipality to coordinate, is `listar_municipios(uf=None)`: it returns a list of dicts with
+`codigo_ibge`, `nome`, `uf`, `lat` and `lon`, for every municipality or only those in `uf`, ordered by name (ties by
+state). An invalid state raises `InvalidParameterError`, as in `buscar_municipios`. Each call returns fresh copies.
+
+```python
+from agrobr import nasa_power
+from agrobr.normalize import listar_municipios
+
+listar_municipios("MT")[0]
+# {'codigo_ibge': 5100102, 'nome': 'Acorizal', 'uf': 'MT', 'lat': -15.1773, 'lon': -56.318}
+
+for m in listar_municipios("MT"):
+    df = await nasa_power.clima_ponto(m["lat"], m["lon"], inicio="2024-01-01", fim="2024-12-31")
+```
+
+`lat`/`lon` is the centroid of the municipality polygon according to the IBGE Meshes API, rounded to 4 decimal
+places. It is not the municipal seat, and a centroid can fall outside the polygon.
+
 ## Crops
 
 158 variants mapping to 43 canonical crops. Accepts Portuguese, English, with/without accents.
@@ -366,7 +384,7 @@ parse_numeric_br("abc")          # None (invalid returns None)
 
 | Sub-module | Functions | Data |
 |---|---|---|
-| `municipalities` | `municipio_para_ibge`, `ibge_para_municipio`, `buscar_municipios`, `coordenada_para_municipio`, `total_municipios` | 5,571 municipalities + centroids |
+| `municipalities` | `municipio_para_ibge`, `ibge_para_municipio`, `buscar_municipios`, `coordenada_para_municipio`, `listar_municipios`, `total_municipios` | 5,571 municipalities + centroids |
 | `crops` | `normalizar_cultura`, `listar_culturas`, `is_cultura_valida` | 158 variants, 43 canonical |
 | `regions` | `normalizar_uf`, `validar_uf`, `uf_para_nome`, `uf_para_regiao`, `uf_para_ibge`, `ibge_para_uf`, `listar_ufs`, `listar_regioes`, `normalizar_municipio`, `normalizar_praca`, `normalizar_bioma` | 27 states, 6 biomes |
 | `dates` | `safra_atual`, `normalizar_safra`, `validar_safra`, `safra_para_anos`, `anos_para_safra`, `safra_anterior`, `safra_posterior`, `periodo_safra`, `lista_safras`, `converter_datas` | Jul-Jun crop years; dates from 1900 to 2099 |
