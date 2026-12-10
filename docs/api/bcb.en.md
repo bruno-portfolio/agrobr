@@ -309,6 +309,18 @@ async def focus(
 | `as_polars` | Boolean; True requires `agrobr[polars]` |
 | `return_meta` | Boolean; True also returns MetaInfo |
 
+Without `inicio` or `max_registros`, the function walks the indicator's entire history page by page, one request per `top` records, until the source returns an empty page. `inicio` becomes a server-side `Data ge` filter and limits acquisition to surveys from that date on. For the latest survey, pass an `inicio` a few days back and filter the DataFrame to the latest `data` and a single `base_calculo`, since the source publishes bases 0 and 1 side by side for the same date and horizon. If the frame comes back empty, widen the window:
+
+```python
+from datetime import date, timedelta
+
+from agrobr import bcb
+
+selic = await bcb.focus("Selic", inicio=date.today() - timedelta(days=10))
+latest = selic[(selic["data"] == selic["data"].max()) & (selic["base_calculo"] == 0)]
+latest[["data", "data_referencia", "mediana"]]
+```
+
 Boolean/float counts, impossible dates, and unknown options are rejected. Empty output does not trigger another frequency automatically. Future dates are valid filters and may have no surveys. Units depend on the indicator and detail; the function neither converts units nor freezes historical revisions.
 
 **Output — contract 2.0:** the original ten columns remain: `indicador`, `data`, `data_referencia`, `media`, `mediana`, `desvio_padrao`, `minimo`, `maximo`, `numero_respondentes`, `base_calculo`. The added columns are `periodicidade` and `indicador_detalhe`. Survey dates use timezone-naive civil datetime64[ns]; five statistics use nullable float64; counts/bases use nullable Int64. Detail is nullable text, retained for annual output and null for monthly output; a published empty string remains distinct from null. Empty output retains all twelve columns and dtypes.

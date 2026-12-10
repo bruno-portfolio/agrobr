@@ -19,6 +19,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 - **ComexStat, país de destino e de origem à vista** — `comexstat.exportacao` e `comexstat.importacao` ganham docstring, e o `help()` deixa de mostrar só a assinatura: `agregacao="detalhado"` traz `cod_pais` (destino na exportação, origem na importação), `cod_via`, `cod_urf`, `cod_unidade` e `qtd_estatistica`; `pais=` filtra pelo código do MDIC, de 1 a 3 dígitos, nas duas agregações; e `comexstat.dicionario("paises")` traduz o código em nome e ISO alfa-3. Os READMEs (PT e EN) ganham um exemplo de exportação de soja para a China (`pais=160`). Nada mudou no comportamento: o país já vinha desde a 2.0.0, só não estava à vista.
 
+- **docs, BCB Focus** — a seção de `bcb.focus` passa a dizer que, sem `inicio` nem `max_registros`, a função percorre todo o histórico do indicador, página por página, até a fonte devolver uma página vazia, e que `inicio` vira filtro `Data ge` no servidor. Ganha também a receita da pesquisa mais recente: `inicio` de alguns dias atrás e, no DataFrame, a maior `data` com uma única `base_calculo`, já que a fonte publica as bases 0 e 1 lado a lado. Para a Selic anual com `inicio` de dez dias, a consulta volta em cerca de 2 s, com 50 linhas.
+
 ### Changed
 
 - **ci** — no teste semanal, `unidades_conservacao_federais` sai como indisponibilidade conhecida quando o geoserver da INDE (`geoservicos.inde.gov.br`), que serve os limites do ICMBio, derruba a conexão (`httpx.ReadError`), como faz desde 20 de novembro de 2026 em qualquer versão de TLS; antes, o dataset contava como falha a cada execução. Outro erro, como timeout ou HTTP 5xx, continua reprovando.

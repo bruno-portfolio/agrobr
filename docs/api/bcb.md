@@ -309,6 +309,18 @@ async def focus(
 | `as_polars` | Booleano; True exige `agrobr[polars]` |
 | `return_meta` | Booleano; True retorna também MetaInfo |
 
+Sem `inicio` nem `max_registros`, a função percorre todo o histórico do indicador, página por página, uma requisição a cada `top` registros, até a fonte devolver uma página vazia. `inicio` vira filtro `Data ge` no servidor e reduz a coleta às pesquisas a partir dessa data. Para a pesquisa mais recente, use `inicio` de alguns dias atrás e filtre no DataFrame a maior `data` e uma única `base_calculo`, já que a fonte publica as bases 0 e 1 lado a lado para a mesma data e horizonte. Se o quadro vier vazio, amplie a janela:
+
+```python
+from datetime import date, timedelta
+
+from agrobr import bcb
+
+selic = await bcb.focus("Selic", inicio=date.today() - timedelta(days=10))
+ultima = selic[(selic["data"] == selic["data"].max()) & (selic["base_calculo"] == 0)]
+ultima[["data", "data_referencia", "mediana"]]
+```
+
 Bool/float usados como quantidades, datas impossíveis e opções desconhecidas são rejeitados. Não há seleção automática de outra periodicidade para preencher um resultado vazio. Datas futuras são válidas como filtro e podem não ter pesquisas. A unidade depende do indicador e de seu detalhe; a função não converte unidades nem congela revisões históricas.
 
 **Retorno — contrato 2.0:** as dez colunas anteriores permanecem: `indicador`, `data`, `data_referencia`, `media`, `mediana`, `desvio_padrao`, `minimo`, `maximo`, `numero_respondentes`, `base_calculo`. Acrescenta `periodicidade` e `indicador_detalhe`. Data usa datetime64[ns] civil, sem fuso; cinco estatísticas usam float64 anulável; contagem/base usam Int64 anulável. Detalhe é textual anulável, preservado no anual e nulo no mensal; vazio textual publicado é distinto de null. O quadro vazio mantém as doze colunas e tipos.
