@@ -118,17 +118,24 @@ def _parse_bvmf_xml(xml_stream: IO[bytes]) -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
     tag_pric_rpt = f"{{{_NS}}}PricRpt"
 
-    for _event, elem in etree.iterparse(xml_stream, events=("end",), tag=tag_pric_rpt):
-        record = _extract_record(elem)
-        if record is not None:
-            records.append(record)
-        elem.clear()
-        parent = elem.getparent()
-        if parent is not None:
-            grandparent = parent.getparent()
-            if grandparent is not None:
-                while parent.getprevious() is not None:
-                    grandparent.remove(grandparent[0])
+    try:
+        for _event, elem in etree.iterparse(xml_stream, events=("end",), tag=tag_pric_rpt):
+            record = _extract_record(elem)
+            if record is not None:
+                records.append(record)
+            elem.clear()
+            parent = elem.getparent()
+            if parent is not None:
+                grandparent = parent.getparent()
+                if grandparent is not None:
+                    while parent.getprevious() is not None:
+                        grandparent.remove(grandparent[0])
+    except etree.XMLSyntaxError as exc:
+        raise ParseError(
+            source="b3",
+            parser_version=PARSER_VERSION_ZIP,
+            reason=f"XML malformado: {exc.msg}",
+        ) from exc
 
     return records
 

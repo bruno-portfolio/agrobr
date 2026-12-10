@@ -72,6 +72,12 @@ class TestParseAjustesZip:
         with pytest.raises(ParseError, match="ZIP externo corrompido"):
             parse_ajustes_zip(b"not a zip file at all")
 
+    def test_malformed_xml_raises_parse_error(self):
+        xml = _make_bvmf_xml(_make_pric_rpt("BGIH26")).replace(b"</SctyId>", b"</TradDt>", 1)
+        with pytest.raises(ParseError, match="XML malformado") as caught:
+            parse_ajustes_zip(_make_nested_zip(xml))
+        assert isinstance(caught.value.__cause__, etree.XMLSyntaxError)
+
 
 def _golden_oi_csv() -> bytes:
     return GOLDEN_OI_DIR.joinpath("response.csv").read_bytes()
