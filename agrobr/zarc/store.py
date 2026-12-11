@@ -191,24 +191,6 @@ class Writer:
         self._stack.close()
 
 
-def store(
-    revision_key: str,
-    sha256: str,
-    safra: str,
-    frame: pd.DataFrame,
-    details: StoredDetails,
-) -> None:
-    if sha256 != details.resource.sha256:
-        raise ValueError("SHA do cache ZARC difere da aquisição")
-    writer = Writer(revision_key, safra, details.resource)
-    try:
-        for start in range(0, max(len(frame), 1), constants.ZARC_STORE_BATCH_ROWS):
-            writer.append(frame.iloc[start : start + constants.ZARC_STORE_BATCH_ROWS])
-        writer.commit(details)
-    finally:
-        writer.close()
-
-
 def query(
     revision_key: str, selected: query_models.ZarcQuery, raw_sha256: str | None = None
 ) -> pd.DataFrame:

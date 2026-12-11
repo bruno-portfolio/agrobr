@@ -256,7 +256,7 @@ async def test_bypass_reads_and_writes_neither_cache(zarc_replay, monkeypatch):
     old = store.path().read_bytes()
     for name in ("get_catalog", "put_catalog"):
         monkeypatch.setattr(cache, name, Mock(side_effect=AssertionError(name)))
-    for name in ("lookup", "query", "store", "Writer"):
+    for name in ("lookup", "query", "Writer"):
         monkeypatch.setattr(store, name, Mock(side_effect=AssertionError(name)))
     _, meta = await api.zoneamento(return_meta=True, use_cache=False)
     assert len(zarc_replay["requests"]) == 4

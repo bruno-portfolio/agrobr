@@ -33,6 +33,16 @@ def table():
     return captured, bundle, details
 
 
+def _gravar(revision_key, frame, details):
+    writer = store.Writer(revision_key, "2026/2027", details.resource)
+    try:
+        for start in range(0, max(len(frame), 1), constants.ZARC_STORE_BATCH_ROWS):
+            writer.append(frame.iloc[start : start + constants.ZARC_STORE_BATCH_ROWS])
+        writer.commit(details)
+    finally:
+        writer.close()
+
+
 @pytest.mark.parametrize(
     "selectors",
     [
@@ -51,7 +61,7 @@ def test_store_query_matches_parser_values_types_and_order(table, selectors):
     expected = parser.parse_tabua_risco_bundle(
         captured.content, query=selected, expected_safra="2026/2027"
     )
-    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    _gravar("revision", bundle.frame, details)
     entry = store.lookup("revision")
     assert entry is not None
     assert entry.details == details
@@ -65,7 +75,7 @@ def test_store_query_matches_parser_values_types_and_order(table, selectors):
 
 def test_absolute_ttl_is_not_renewed_by_store_hit(table, monkeypatch):
     captured, bundle, details = table
-    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    _gravar("revision", bundle.frame, details)
     expiry = cache.expires_at(captured.resource.received_at)
     monkeypatch.setattr(cache, "now", lambda: expiry - timedelta(microseconds=1))
     assert store.lookup("revision") is not None
@@ -83,7 +93,7 @@ def test_revision_limit_evicts_oldest_acquisition(table):
             update={"received_at": captured.resource.received_at + timedelta(seconds=index)}
         )
         stored = details.model_copy(update={"resource": receipt})
-        store.store(key, receipt.sha256, "2026/2027", bundle.frame, stored)
+        _gravar(key, bundle.frame, stored)
     assert [key for key in keys if store.lookup(key) is not None] == keys[
         -constants.ZARC_STORE_MAX_REVISIONS :
     ]
@@ -97,7 +107,7 @@ def test_revision_limit_evicts_oldest_acquisition(table):
 def test_multiple_batches_preserve_nulls_and_positions(table, monkeypatch):
     captured, bundle, details = table
     monkeypatch.setattr(constants, "ZARC_STORE_BATCH_ROWS", 1)
-    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    _gravar("revision", bundle.frame, details)
     frame = store.query("revision", query.build_query())
     pd.testing.assert_frame_equal(frame, bundle.frame)
     assert pd.isna(frame.loc[0, "dec1"])
@@ -106,39 +116,31 @@ def test_multiple_batches_preserve_nulls_and_positions(table, monkeypatch):
 
 def test_failed_transaction_preserves_previous_revision(table, monkeypatch):
     captured, bundle, details = table
-    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    _gravar("revision", bundle.frame, details)
 
     def fail(_connection):
         raise duckdb.IOException("disk full")
 
     monkeypatch.setattr(store, "_evict", fail)
     with pytest.raises(duckdb.IOException, match="disk full"):
-        store.store(
-            "revision", captured.resource.sha256, "2026/2027", bundle.frame.iloc[:1], details
-        )
+        _gravar("revision", bundle.frame.iloc[:1], details)
     pd.testing.assert_frame_equal(store.query("revision", query.build_query()), bundle.frame)
 
 
 def test_older_acquisition_cannot_replace_newer(table):
     captured, bundle, details = table
-    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    _gravar("revision", bundle.frame, details)
     receipt = captured.resource.model_copy(
         update={"received_at": captured.resource.received_at - timedelta(hours=1)}
     )
-    store.store(
-        "revision",
-        receipt.sha256,
-        "2026/2027",
-        bundle.frame.iloc[:1],
-        details.model_copy(update={"resource": receipt}),
-    )
+    _gravar("revision", bundle.frame.iloc[:1], details.model_copy(update={"resource": receipt}))
     pd.testing.assert_frame_equal(store.query("revision", query.build_query()), bundle.frame)
 
 
 def test_empty_table_and_clear_keep_typed_contract(table):
     captured, bundle, details = table
     empty = bundle.frame.iloc[:0]
-    store.store("empty", captured.resource.sha256, "2026/2027", empty, details)
+    _gravar("empty", empty, details)
     pd.testing.assert_frame_equal(store.query("empty", query.build_query()), empty)
     store.clear()
     assert store.lookup("empty") is None
@@ -147,7 +149,7 @@ def test_empty_table_and_clear_keep_typed_contract(table):
 
 def test_writer_sem_commit_preserva_a_revisao_anterior(table):
     captured, bundle, details = table
-    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    _gravar("revision", bundle.frame, details)
     writer = store.Writer("revision", "2026/2027", captured.resource)
     writer.append(bundle.frame.iloc[:1])
     writer.close()
@@ -172,7 +174,7 @@ def test_concurrent_writers_keep_complete_revisions_within_limit(table):
     captured, bundle, details = table
 
     def publish(index):
-        store.store(str(index), captured.resource.sha256, "2026/2027", bundle.frame, details)
+        _gravar(str(index), bundle.frame, details)
 
     with ThreadPoolExecutor(max_workers=4) as executor:
         list(executor.map(publish, range(8)))
