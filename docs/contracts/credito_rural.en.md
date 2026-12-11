@@ -59,7 +59,7 @@ df_by_program = await datasets.credito_rural(
 df_records = await datasets.credito_rural("soja", safra="2024/25", agregacao="registro")
 ```
 
-The by-product entities agrobr reads (`*RegiaoUFProduto`) have no municipality. `agregacao="municipio"` raises `InvalidParameterError`; SICOR publishes municipality by product (`CusteioMunicipioProduto` and `InvestMunicipioProduto`), which agrobr does not read, and the `agrobr[bigquery]` extra has municipality-level data. Agro-industrialisation is not published by product: it is in [bcb.credito_rural_total](./bcb_credito_rural_total.en.md).
+`agregacao="municipio"` raises `InvalidParameterError`. The entities `credito_rural` reads (`*RegiaoUFProduto`) have no municipality. Operating costs by municipality are in [bcb.credito_rural_municipio](./bcb_credito_rural_municipio.en.md), which reads `CusteioMunicipioProduto`; investment by municipality (`InvestMunicipioProduto`) is not read by agrobr: the entity has no IBGE code. Agro-industrialisation is not published by product: it is in [bcb.credito_rural_total](./bcb_credito_rural_total.en.md).
 
 ## JSON Schema
 

@@ -24,7 +24,7 @@ Validation is automatic: every dataset `fetch()` validates the DataFrame against
 
 > This table lists the **documented** contracts — it is not identical to `datasets.list_datasets()`. `bcb_focus`, `bcb_ptax` and `bcb_ptax_moedas` are source contracts reused by `expectativas_mercado`, `cotacoes_cambio` and `moedas_cambio`; their dataset names do not add contract aliases. The PTAX page covers both quotes and the catalogue.
 
-The four Agrofit dataset names reuse the existing `agrofit_*` contracts through `_contract_name`; they do not register contract aliases. There are 55 datasets and 90 registered contracts. `bcb_credito_rural_total` is the source contract of the `bcb.credito_rural_total` function, without a dataset, and `bcb_credito_rural_registro` that of `agregacao="registro"` in `bcb.credito_rural` and in the `credito_rural` dataset. `autorizacoes_defensivos` preserves published duplicate rows and has no artificial primary key.
+The four Agrofit dataset names reuse the existing `agrofit_*` contracts through `_contract_name`; they do not register contract aliases. There are 55 datasets and 91 registered contracts. `bcb_credito_rural_total` and `bcb_credito_rural_municipio` are the source contracts of the `bcb.credito_rural_total` and `bcb.credito_rural_municipio` functions, without a dataset, and `bcb_credito_rural_registro` that of `agregacao="registro"` in `bcb.credito_rural` and in the `credito_rural` dataset. `autorizacoes_defensivos` preserves published duplicate rows and has no artificial primary key.
 
 `series_economicas` reuses `bcb_sgs` 3.0 without a contract alias. Selection uses an SGS code or alias, with units and frequency depending on the series. The dataset preserves query provenance and does not reconstruct historical revisions.
 
@@ -59,6 +59,7 @@ The two [cultivar datasets](../api/cultivares.en.md) reuse the new `rnc_registra
 | [bcb_ptax / bcb_ptax_moedas](./bcb_ptax.en.md) | Quotes by currency/bulletin and current OData catalogue | BCB PTAX |
 | [bcb_credito_rural_total](./bcb_credito_rural_total.en.md) | Rural credit by state and purpose, without product, with agro-industrialisation | BCB/SICOR (`RegiaoUF`) |
 | [bcb_credito_rural_registro](./bcb_credito_rural_registro.en.md) | Rural credit record by record (`agregacao="registro"`), with month, funding source, modality and activity | BCB/SICOR (`*RegiaoUFProduto`) |
+| [bcb_credito_rural_municipio](./bcb_credito_rural_municipio.en.md) | Rural operating-cost credit by municipality, record by record, with month, product and programme, funding source, activity and modality codes | BCB/SICOR (`CusteioMunicipioProduto`) |
 | [exportacao](./exportacao.md) | Agricultural exports | ComexStat → ABIOVE |
 | [fertilizante](./fertilizante.md) | Fertilizer deliveries | ANDA |
 | [importacao](./importacao.md) | Agricultural imports | ComexStat |

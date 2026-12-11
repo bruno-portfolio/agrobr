@@ -161,10 +161,11 @@ Focus.
 
 The SICOR API was restructured (~2024). agrobr reads `CusteioRegiaoUFProduto`,
 `InvestRegiaoUFProduto` and `ComercRegiaoUFProduto` (by product, in `credito_rural`) and
-`RegiaoUF` (total by state and purpose, in `credito_rural_total`). The service also publishes
-municipality by product (`CusteioMunicipioProduto`, `InvestMunicipioProduto`) and municipality
-without product (`CusteioInvestimentoComercialIndustrialSemFiltros`), which agrobr does not
-read.
+`RegiaoUF` (total by state and purpose, in `credito_rural_total`) and `CusteioMunicipioProduto`
+(operating costs by municipality and product, in `credito_rural_municipio`). The service also
+publishes investment by municipality and product (`InvestMunicipioProduto`, without the IBGE
+code: the municipality comes as the code from BCB's register) and municipality without product
+(`CusteioInvestimentoComercialIndustrialSemFiltros`), which agrobr does not read.
 
 Source notes, checked for 2022 and 2023:
 

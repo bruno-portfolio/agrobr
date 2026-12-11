@@ -157,3 +157,31 @@ async def test_credito_rural_total_publica_o_manifesto_e_os_meses(monkeypatch):
     assert [
         (recurso["sha256"], recurso["bytes"]) for recurso in meta.source_details["resources"]
     ] == [(hashlib.sha256(corpo).hexdigest(), len(corpo))]
+
+
+async def test_credito_rural_municipio_publica_a_consulta_e_o_recurso(monkeypatch):
+    golden = ORACULO.parent / "sicor_municipio_20261210"
+    [recibo, _] = json.loads((golden / "manifest.json").read_bytes())["resources"]
+    corpo = (golden / recibo["file"]).read_bytes()
+    pedidos: list[str] = []
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        pedidos.append(str(request.url))
+        return httpx.Response(200, content=corpo, headers={"content-type": "application/json"})
+
+    monkeypatch.setattr(
+        client.httpx,
+        "AsyncClient",
+        lambda **kwargs: ASYNC_CLIENT_REAL(transport=httpx.MockTransport(responder), **kwargs),
+    )
+    with sem_excecao(), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, meta = await bcb.credito_rural_municipio("Sorriso", safra="2023/24", return_meta=True)
+    assert len(pedidos) == 1
+    assert _parametros(pedidos[0]) == _parametros(recibo["url"])
+    esperada = {k: v for k, v in _parametros(recibo["url"]).items() if k != "$top"}
+    assert urlsplit(meta.source_url).path == urlsplit(recibo["url"]).path
+    assert _parametros(meta.source_url) == esperada
+    assert meta.source_details["query"] == meta.source_url
+    assert meta.source_details["resources"][0]["sha256"] == recibo["sha256"]
+    assert meta.source_details["contract"] == "bcb.credito_rural_municipio"

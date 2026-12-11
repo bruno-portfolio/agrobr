@@ -445,8 +445,9 @@ dataset. Differences from 1.1.0:
   insurance.
 
 What to do: replace `agregacao="municipio"` with `"registro"` (the same cut, record by record) or with `"uf"` or
-`"programa"` (aggregated), remove uses of `volume`, and update column selections. For municipal BigQuery data, use the
-optional `agrobr[bigquery]` integration outside this contract.
+`"programa"` (aggregated), remove uses of `volume`, and update column selections. Starting with 2.1, operating costs
+by municipality are in [`bcb.credito_rural_municipio`](../api/bcb.en.md#credito_rural_municipio); investment and
+marketing by municipality remain outside agrobr.
 
 ## 5. DERAL preserves the crop season in the product
 

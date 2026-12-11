@@ -23,6 +23,7 @@ tests/golden_data/bcb/ptax_selecao_20260907/** -text
 tests/golden_data/bcb/sgs_selecao_20260907/** -text
 tests/golden_data/bcb/sicor_dominios_20260927/** -text
 tests/golden_data/bcb/sicor_regiao_uf_20260925/** -text
+tests/golden_data/bcb/sicor_municipio_20261210/** -text
 tests/golden_data/comexstat/importacao_oleo_sample/** -text
 tests/golden_data/comexstat/integridade20260908/** -text
 tests/golden_data/comexstat/ncm_oficial_20260922/** -text

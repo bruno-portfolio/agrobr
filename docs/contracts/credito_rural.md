@@ -59,7 +59,7 @@ df_programa = await datasets.credito_rural(
 df_registro = await datasets.credito_rural("soja", safra="2024/25", agregacao="registro")
 ```
 
-As entidades por produto que o agrobr lê (`*RegiaoUFProduto`) não têm município. `agregacao="municipio"` levanta `InvalidParameterError`; o SICOR publica município por produto (`CusteioMunicipioProduto` e `InvestMunicipioProduto`), que o agrobr não lê, e o extra `agrobr[bigquery]` traz dados municipais. A industrialização não sai por produto: está no [bcb.credito_rural_total](./bcb_credito_rural_total.md).
+`agregacao="municipio"` levanta `InvalidParameterError`. As entidades que o `credito_rural` lê (`*RegiaoUFProduto`) não têm município. O custeio por município está no [bcb.credito_rural_municipio](./bcb_credito_rural_municipio.md), que lê `CusteioMunicipioProduto`; o investimento por município (`InvestMunicipioProduto`) o agrobr não lê: a entidade não traz código IBGE. A industrialização não sai por produto: está no [bcb.credito_rural_total](./bcb_credito_rural_total.md).
 
 ## Schema JSON
 

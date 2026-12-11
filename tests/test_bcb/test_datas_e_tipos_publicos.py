@@ -173,6 +173,7 @@ async def test_nome_de_data_antigo_e_recusado_sem_alias(consulta, args, nome):
         bcb.ptax_moedas,
         bcb.credito_rural,
         bcb.credito_rural_total,
+        bcb.credito_rural_municipio,
         cepea.indicador,
         datasets.series_economicas,
         datasets.expectativas_mercado,

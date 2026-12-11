@@ -12,7 +12,7 @@ from agrobr import _log, contracts
 from agrobr.contracts import bcb_sicor
 from agrobr.exceptions import InvalidParameterError, ParseError
 from agrobr.models import MetaInfo
-from agrobr.normalize import dates, regions
+from agrobr.normalize import dates, municipalities, regions
 from agrobr.utils import time as time_utils
 from agrobr.utils.result import (
     ATRIBUTO_AVISOS,
@@ -38,6 +38,7 @@ from .parser import (
     agregar_por_uf,
     nomear_dimensoes_do_registro,
     parse_credito_rural,
+    parse_credito_rural_municipio,
     parse_credito_rural_total,
 )
 
@@ -65,9 +66,15 @@ _REGISTRO = bcb_sicor.BCB_CREDITO_RURAL_REGISTRO_V1
 _TEXTO_DO_REGISTRO = tuple(
     coluna.name for coluna in _REGISTRO.columns if coluna.type == contracts.ColumnType.STRING
 )
+_MUNICIPIO = bcb_sicor.BCB_CREDITO_RURAL_MUNICIPIO_V1
+_TEXTO_DO_MUNICIPIO = tuple(
+    coluna.name for coluna in _MUNICIPIO.columns if coluna.type == contracts.ColumnType.STRING
+)
 
 
-def _marcar_safra_em_curso(registros: pd.DataFrame, df: pd.DataFrame) -> dict[str, Any]:
+def _marcar_safra_em_curso(
+    registros: pd.DataFrame, df: pd.DataFrame, prefixo: str = "credito_rural"
+) -> dict[str, Any]:
     """A safra de julho a junho que contém hoje ainda recebe contratos: o total dela muda.
 
     Os meses cobertos saem dos registros antes da agregação; o aviso vai para `df.attrs`, de
@@ -94,7 +101,7 @@ def _marcar_safra_em_curso(registros: pd.DataFrame, df: pd.DataFrame) -> dict[st
     )
     cobertura = f"de {meses[0]} a {meses[-1]}" if meses else "sem mês de emissão"
     aviso = (
-        f"credito_rural: a safra {safra} está em curso (julho a junho); o resultado cobre "
+        f"{prefixo}: a safra {safra} está em curso (julho a junho); o resultado cobre "
         f"{cobertura} e muda até o fim da safra."
     )
     df.attrs.setdefault(ATRIBUTO_AVISOS, []).append(aviso)
@@ -237,9 +244,9 @@ async def credito_rural(
             raise InvalidParameterError(f"{nome} deve ser texto não vazio")
     if not isinstance(agregacao, str) or agregacao not in {"uf", "programa", "registro"}:
         hint = (
-            "Use agregacao='uf', 'programa' ou 'registro'. O SICOR publica município por produto "
-            "(CusteioMunicipioProduto e InvestMunicipioProduto), que o agrobr ainda não lê; "
-            "o extra agrobr[bigquery] traz dados municipais."
+            "Use agregacao='uf', 'programa' ou 'registro'. O custeio por município está em "
+            "bcb.credito_rural_municipio (CusteioMunicipioProduto); o investimento por município "
+            "(InvestMunicipioProduto) o agrobr ainda não lê."
         )
         raise InvalidParameterError(f"agregacao inválida: {agregacao!r}. {hint}")
     if str(finalidade).lower() == "industrializacao":
@@ -553,4 +560,131 @@ async def credito_rural_total(
             "cd_programa",
             "fonte",
         ),
+    )
+
+
+@overload
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: Literal[False] = False,
+    return_meta: Literal[False] = False,
+) -> pd.DataFrame: ...
+
+
+@overload
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: bool = False,
+    return_meta: Literal[False] = False,
+) -> DataFrame: ...
+
+
+@overload
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: Literal[False] = False,
+    return_meta: Literal[True],
+) -> tuple[pd.DataFrame, MetaInfo]: ...
+
+
+@overload
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: bool = False,
+    return_meta: Literal[True],
+) -> tuple[DataFrame, MetaInfo]: ...
+
+
+@overload
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: bool = False,
+    return_meta: bool = False,
+) -> DataFrameResult: ...
+
+
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: bool = False,
+    return_meta: bool = False,
+) -> DataFrameResult:
+    """Crédito rural de custeio de um município, registro a registro: a entidade
+    CusteioMunicipioProduto do SICOR. Sem `produto`, vêm todos os produtos do município; sem
+    `safra`, o histórico inteiro. `uf` só desambigua o nome do município."""
+    if not isinstance(as_polars, bool) or not isinstance(return_meta, bool):
+        raise InvalidParameterError("as_polars e return_meta devem ser booleanos")
+    safra_sicor = normalize_safra_sicor(safra) if safra is not None else None
+    produto_sicor = resolve_produto_sicor(produto) if produto is not None else None
+    alvo = municipalities.resolver_municipio(municipio, validate_uf(uf))
+    logger.info(
+        "bcb_credito_rural_municipio_request",
+        cod_municipio=alvo["codigo_ibge"],
+        safra=safra_sicor,
+        produto_sicor=produto_sicor,
+    )
+
+    t0 = time.monotonic()
+    with client.registrar_aquisicao() as aquisicao:
+        dados = await client.fetch_credito_rural_municipio(
+            alvo["codigo_ibge"], safra_sicor, produto_sicor
+        )
+    fetch_ms = int((time.monotonic() - t0) * 1000)
+
+    t1 = time.monotonic()
+    df = parse_credito_rural_municipio(dados)
+    contracts.validate_dataset(df, _MUNICIPIO)
+    parcial = _marcar_safra_em_curso(df, df, "credito_rural_municipio")
+    parse_ms = int((time.monotonic() - t1) * 1000)
+
+    proveniencia = _proveniencia(aquisicao) if aquisicao.paginas else {"source_details": {}}
+    meta = build_source_meta(
+        "bcb_credito",
+        aquisicao.consulta
+        if aquisicao.paginas and aquisicao.consulta
+        else f"{client.BASE_URL}/{client.MUNICIPIO_ENDPOINT}",
+        "httpx",
+        fetch_ms,
+        parse_ms,
+        df,
+        PARSER_VERSION,
+        schema_version=_MUNICIPIO.version,
+        attempted_sources=["bcb_odata"],
+        selected_source="bcb_odata",
+        raw_content_hash=proveniencia.get("raw_content_hash"),
+        raw_content_size=proveniencia.get("raw_content_size", 0),
+        source_details={**proveniencia["source_details"], **parcial, "contract": _MUNICIPIO.name},
+    )
+    if aquisicao.paginas:
+        _carimbar_aquisicao(meta, aquisicao)
+    meta.contract_version = _MUNICIPIO.version
+    return finalize_result(
+        df,
+        meta,
+        as_polars=as_polars,
+        return_meta=return_meta,
+        string_columns=_TEXTO_DO_MUNICIPIO,
     )

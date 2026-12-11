@@ -193,9 +193,9 @@ async def test_recusas_antes_da_fonte(monkeypatch: pytest.MonkeyPatch):
             (
                 {"agregacao": "municipio"},
                 InvalidParameterError,
-                "agregacao inválida: 'municipio'. Use agregacao='uf', 'programa' ou 'registro'. O SICOR "
-                "publica município por produto (CusteioMunicipioProduto e InvestMunicipioProduto), "
-                "que o agrobr ainda não lê; o extra agrobr[bigquery] traz dados municipais.",
+                "agregacao inválida: 'municipio'. Use agregacao='uf', 'programa' ou 'registro'. O "
+                "custeio por município está em bcb.credito_rural_municipio (CusteioMunicipioProduto); "
+                "o investimento por município (InvestMunicipioProduto) o agrobr ainda não lê.",
             ),
             (
                 {"finalidade": "industrializacao"},

@@ -1,0 +1,29 @@
+{
+ "source": "BCB/SICOR OData v2 (Olinda): CusteioMunicipioProduto",
+ "captured_at": "2026-12-10",
+ "transformation": "corpo da resposta HTTP 200 como recebido, sem $select; bytes e sha256 são do arquivo",
+ "resources": [
+  {
+   "file": "CusteioMunicipioProduto_5107925_2023_24.json",
+   "entidade": "CusteioMunicipioProduto",
+   "cod_municipio": 5107925,
+   "safra": "2023/24",
+   "url": "https://olinda.bcb.gov.br/olinda/servico/SICOR/versao/v2/odata/CusteioMunicipioProduto?$format=json&$top=100000&$filter=codIbge%20eq%20'5107925'%20and%20((AnoEmissao%20eq%20'2023'%20and%20MesEmissao%20ge%20'07')%20or%20(AnoEmissao%20eq%20'2024'%20and%20MesEmissao%20lt%20'07'))",
+   "status": 200,
+   "linhas": 175,
+   "bytes": 57289,
+   "sha256": "ff52cb310b646156f4b3930c0081bbe9079a216e1f49039c6b626b8db647091b"
+  },
+  {
+   "file": "CusteioMunicipioProduto_5107925_soja_2023_24.json",
+   "entidade": "CusteioMunicipioProduto",
+   "cod_municipio": 5107925,
+   "safra": "2023/24",
+   "url": "https://olinda.bcb.gov.br/olinda/servico/SICOR/versao/v2/odata/CusteioMunicipioProduto?$format=json&$top=100000&$filter=codIbge%20eq%20'5107925'%20and%20nomeProduto%20eq%20'%22SOJA%22'%20and%20((AnoEmissao%20eq%20'2023'%20and%20MesEmissao%20ge%20'07')%20or%20(AnoEmissao%20eq%20'2024'%20and%20MesEmissao%20lt%20'07'))",
+   "status": 200,
+   "linhas": 68,
+   "bytes": 22193,
+   "sha256": "828cb2693ffdccdef1d0b3adb4d2cf0845b8be80157ae259bf5f18c491bbec80"
+  }
+ ]
+}

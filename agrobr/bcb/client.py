@@ -40,6 +40,7 @@ ENDPOINT_MAP: dict[str, str] = {
     "comercializacao": "ComercRegiaoUFProduto",
 }
 TOTAL_ENDPOINT = "RegiaoUF"
+MUNICIPIO_ENDPOINT = "CusteioMunicipioProduto"
 
 _SELECT_COMUM = [
     "nomeProduto",
@@ -354,6 +355,29 @@ async def fetch_credito_rural_total(
         for record in records
         if uf_sigla is None or str(record.get("nomeUF", "")).strip().upper() == uf_sigla
     ]
+
+
+async def fetch_credito_rural_municipio(
+    cod_municipio: int,
+    safra_sicor: str | None = None,
+    produto_sicor: str | None = None,
+) -> list[dict[str, Any]]:
+    ano_inicio = (
+        int(models.normalize_safra_sicor(safra_sicor).split("/")[0]) if safra_sicor else None
+    )
+    server_filters = [f"codIbge eq '{cod_municipio}'"]
+    if produto_sicor:
+        safe = produto_sicor.replace("'", "''")
+        server_filters.append(f"nomeProduto eq '{safe}'")
+    if ano_inicio is not None:
+        server_filters.append(_safra_odata_filter(ano_inicio))
+    _registrar_consulta(MUNICIPIO_ENDPOINT, server_filters, None)
+    records = [
+        record
+        for record in await _fetch_credito_records(MUNICIPIO_ENDPOINT, server_filters, None)
+        if str(record.get("codIbge", "")).strip() == str(cod_municipio)
+    ]
+    return _na_safra(records, ano_inicio) if ano_inicio is not None else records
 
 
 async def fetch_credito_rural_with_fallback(

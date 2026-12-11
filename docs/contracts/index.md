@@ -24,7 +24,7 @@ Validação é automática: todo `fetch()` de dataset valida o DataFrame contra 
 
 > A tabela lista os contratos **documentados** — não é idêntica a `datasets.list_datasets()`. `bcb_focus`, `bcb_ptax` e `bcb_ptax_moedas` são contratos de fonte reutilizados por `expectativas_mercado`, `cotacoes_cambio` e `moedas_cambio`; os nomes dos datasets não acrescentam aliases de contrato. A página PTAX reúne os contratos de cotações e catálogo.
 
-Os quatro nomes de datasets Agrofit reutilizam os contratos `agrofit_*` existentes via `_contract_name`; não registram aliases de contrato. São 55 datasets e 90 contratos registrados. `bcb_credito_rural_total` é o contrato de fonte da função `bcb.credito_rural_total`, sem dataset, e `bcb_credito_rural_registro`, o do `agregacao="registro"` do `bcb.credito_rural` e do dataset `credito_rural`. `autorizacoes_defensivos` preserva linhas repetidas publicadas e não possui chave primária artificial.
+Os quatro nomes de datasets Agrofit reutilizam os contratos `agrofit_*` existentes via `_contract_name`; não registram aliases de contrato. São 55 datasets e 91 contratos registrados. `bcb_credito_rural_total` e `bcb_credito_rural_municipio` são os contratos de fonte das funções `bcb.credito_rural_total` e `bcb.credito_rural_municipio`, sem dataset, e `bcb_credito_rural_registro`, o do `agregacao="registro"` do `bcb.credito_rural` e do dataset `credito_rural`. `autorizacoes_defensivos` preserva linhas repetidas publicadas e não possui chave primária artificial.
 
 `series_economicas` reutiliza `bcb_sgs` 3.0 sem alias de contrato. A seleção é por código ou alias SGS, com unidade e frequência dependentes da série. O dataset conserva a proveniência da consulta e não reconstitui revisões históricas.
 
@@ -59,6 +59,7 @@ Os dois [datasets de cultivares](../api/cultivares.md) reutilizam os novos contr
 | [bcb_ptax / bcb_ptax_moedas](./bcb_ptax.md) | Cotações por moeda/boletim e catálogo OData corrente | BCB PTAX |
 | [bcb_credito_rural_total](./bcb_credito_rural_total.md) | Crédito rural por UF e finalidade, sem produto, com a industrialização | BCB/SICOR (`RegiaoUF`) |
 | [bcb_credito_rural_registro](./bcb_credito_rural_registro.md) | Crédito rural registro a registro (`agregacao="registro"`), com mês, fonte de recursos, modalidade e atividade | BCB/SICOR (`*RegiaoUFProduto`) |
+| [bcb_credito_rural_municipio](./bcb_credito_rural_municipio.md) | Crédito rural de custeio por município, registro a registro, com mês, produto e códigos de programa, fonte de recursos, atividade e modalidade | BCB/SICOR (`CusteioMunicipioProduto`) |
 | [exportacao](./exportacao.md) | Exportações agrícolas | ComexStat → ABIOVE |
 | [fertilizante](./fertilizante.md) | Entregas de fertilizantes | ANDA |
 | [importacao](./importacao.md) | Importações agrícolas | ComexStat |

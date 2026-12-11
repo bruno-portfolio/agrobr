@@ -159,9 +159,11 @@ Focus.
 
 A API SICOR foi reestruturada (~2024). O agrobr lê `CusteioRegiaoUFProduto`,
 `InvestRegiaoUFProduto` e `ComercRegiaoUFProduto` (por produto, no `credito_rural`) e
-`RegiaoUF` (total por UF e finalidade, no `credito_rural_total`). O serviço também publica
-município por produto (`CusteioMunicipioProduto`, `InvestMunicipioProduto`) e município sem
-produto (`CusteioInvestimentoComercialIndustrialSemFiltros`), que o agrobr não lê.
+`RegiaoUF` (total por UF e finalidade, no `credito_rural_total`) e `CusteioMunicipioProduto`
+(custeio por município e produto, no `credito_rural_municipio`). O serviço também publica o
+investimento por município e produto (`InvestMunicipioProduto`, sem código IBGE: o município
+vem pelo código do cadastro do BCB) e município sem produto
+(`CusteioInvestimentoComercialIndustrialSemFiltros`), que o agrobr não lê.
 
 Notas da fonte, conferidas em 2022 e 2023:
 

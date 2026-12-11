@@ -284,6 +284,7 @@ nav:
     - BCB PTAX: contracts/bcb_ptax.md
     - BCB crédito rural total: contracts/bcb_credito_rural_total.md
     - BCB crédito rural registro: contracts/bcb_credito_rural_registro.md
+    - BCB crédito rural município: contracts/bcb_credito_rural_municipio.md
     - BCB SGS: contracts/bcb_sgs.md
 
 extra:

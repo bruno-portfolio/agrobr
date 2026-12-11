@@ -45,6 +45,22 @@ ENRIQUECIMENTO_REGISTRO_MAP: dict[str, tuple[str, str]] = {
     "cd_modalidade": ("modalidade", "modalidade"),
     "cd_atividade": ("atividade", "atividade"),
 }
+MUNICIPIO_COLUNAS_MAP: dict[str, str] = {
+    "AnoEmissao": "ano_emissao",
+    "MesEmissao": "mes_emissao",
+    "codIbge": "cod_municipio",
+    "Municipio": "municipio",
+    "nomeProduto": "produto",
+    "cdProduto": "cd_produto",
+    "cdPrograma": "cd_programa",
+    "cdSubPrograma": "cd_sub_programa",
+    "cdFonteRecurso": "cd_fonte_recurso",
+    "cdTipoSeguro": "cd_tipo_seguro",
+    "Atividade": "cd_atividade",
+    "cdModalidade": "cd_modalidade",
+    "VlCusteio": "valor",
+    "AreaCusteio": "area_financiada",
+}
 
 
 def _enriquecer_dimensoes(
@@ -213,6 +229,42 @@ def parse_credito_rural_total(
         columns=bcb_sicor.BCB_CREDITO_RURAL_TOTAL_V1.list_columns(),
     )
     return frame.astype(bcb_sicor.BCB_CREDITO_RURAL_TOTAL_V1.empty_frame().dtypes.to_dict())
+
+
+def parse_credito_rural_municipio(dados: list[dict[str, Any]]) -> pd.DataFrame:
+    from agrobr.bcb import models
+    from agrobr.normalize import regions
+    from agrobr.normalize.dates import INICIO_SAFRA_MES, anos_para_safra
+
+    contrato = bcb_sicor.BCB_CREDITO_RURAL_MUNICIPIO_V1
+    if not dados:
+        return contrato.empty_frame()
+    df = pd.DataFrame(dados)
+    faltando = [campo for campo in MUNICIPIO_COLUNAS_MAP if campo not in df.columns]
+    if faltando:
+        raise ParseError(
+            source="bcb",
+            parser_version=PARSER_VERSION,
+            reason=f"CusteioMunicipioProduto sem {faltando}",
+        )
+    df = df.rename(columns=MUNICIPIO_COLUNAS_MAP)
+    for coluna in ("ano_emissao", "mes_emissao"):
+        df[coluna] = _inteiros(df[coluna])
+    for coluna in ("valor", "area_financiada"):
+        df[coluna] = pd.to_numeric(df[coluna], errors="coerce").astype("float64")
+    inicio = df["ano_emissao"].where(df["mes_emissao"] >= INICIO_SAFRA_MES, df["ano_emissao"] - 1)
+    df["safra"] = inicio.map(anos_para_safra, na_action="ignore")
+    df["cod_municipio"] = regions.cod_municipio(df["cod_municipio"])
+    df["uf"] = df["cod_municipio"].floordiv(100_000).map(regions.ibge_para_uf, na_action="ignore")
+    df["municipio"] = df["municipio"].str.strip()
+    df["produto"] = df["produto"].map(models.normalize_produto_sicor, na_action="ignore")
+    df = df.assign(finalidade="custeio", fonte="bcb_odata")
+    return (
+        df.reindex(columns=contrato.list_columns())
+        .astype(contrato.empty_frame().dtypes.to_dict())
+        .sort_values(contrato.primary_key, kind="stable")
+        .reset_index(drop=True)
+    )
 
 
 def _soma_preservando_nulos(values: pd.Series) -> Any:

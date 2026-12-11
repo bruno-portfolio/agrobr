@@ -34,6 +34,7 @@ def servir(monkeypatch, payload):
     [
         (bcb.credito_rural, ("soja",)),
         (bcb.credito_rural_total, ()),
+        (bcb.credito_rural_municipio, (5107925,)),
         (datasets.credito_rural, ("soja",)),
     ],
 )

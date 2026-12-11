@@ -451,8 +451,9 @@ Diferenças em relação à 1.1.0:
   sem `programa` nem `tipo_seguro`, porque a tabela da Base dos Dados não traz programa nem seguro.
 
 O que fazer: substitua `agregacao="municipio"` por `"registro"` (o mesmo recorte, registro a registro) ou por `"uf"`
-ou `"programa"` (agregado), remova o uso de `volume` e adapte a seleção às novas colunas. Para dados municipais via
-BigQuery, use a integração opcional `agrobr[bigquery]` fora desse contrato.
+ou `"programa"` (agregado), remova o uso de `volume` e adapte a seleção às novas colunas. A partir da 2.1, o custeio
+por município está no [`bcb.credito_rural_municipio`](../api/bcb.md#credito_rural_municipio); o investimento e a
+comercialização por município seguem fora do agrobr.
 
 ## 5. DERAL preserva a safra no produto
 

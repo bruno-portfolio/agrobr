@@ -102,9 +102,9 @@ class CreditoRuralDataset(BaseDataset):
 
         if not isinstance(agregacao, str) or agregacao not in {"uf", "programa", "registro"}:
             hint = (
-                "Use agregacao='uf', 'programa' ou 'registro'. O SICOR publica município por produto "
-                "(CusteioMunicipioProduto e InvestMunicipioProduto), que o agrobr ainda não lê; "
-                "o extra agrobr[bigquery] traz dados municipais."
+                "Use agregacao='uf', 'programa' ou 'registro'. O custeio por município está em "
+                "bcb.credito_rural_municipio (CusteioMunicipioProduto); o investimento por "
+                "município (InvestMunicipioProduto) o agrobr ainda não lê."
             )
             raise InvalidParameterError(f"agregacao inválida: {agregacao!r}. {hint}")
 

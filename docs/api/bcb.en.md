@@ -93,7 +93,7 @@ df, meta = await bcb.credito_rural("soja", return_meta=True)
 print(meta.schema_version)  # "2.0"
 ```
 
-`agregacao="municipio"` raises `InvalidParameterError`. The by-product entities agrobr reads (`*RegiaoUFProduto`) have no municipality. SICOR publishes municipality by product (`CusteioMunicipioProduto` and `InvestMunicipioProduto`), which agrobr does not read; the `agrobr[bigquery]` extra has municipality-level data.
+`agregacao="municipio"` raises `InvalidParameterError`. The entities `credito_rural` reads (`*RegiaoUFProduto`) have no municipality. Operating costs by municipality are in [`credito_rural_municipio`](#credito_rural_municipio), which reads `CusteioMunicipioProduto`; investment by municipality (`InvestMunicipioProduto`) is not read by agrobr: the entity has no IBGE code.
 
 ### `credito_rural_total`
 
@@ -145,6 +145,60 @@ df = await bcb.credito_rural_total(safra="2022/23", finalidade="industrializacao
 
 # One state by programme
 df = await bcb.credito_rural_total(safra="2022/23", uf="MT", agregacao="programa")
+```
+
+### `credito_rural_municipio`
+
+Rural operating-cost credit (`custeio`) of one municipality, record by record: SICOR's `CusteioMunicipioProduto` entity, without aggregation. Contract [bcb.credito_rural_municipio](../contracts/bcb_credito_rural_municipio.en.md) 1.0.
+
+```python
+async def credito_rural_municipio(
+    municipio: int | str,
+    safra: str | None = None,
+    produto: str | None = None,
+    uf: str | None = None,
+    *,
+    as_polars: bool = False,
+    return_meta: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, MetaInfo]
+```
+
+**Parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `municipio` | `int \| str` | Full name or 7-digit IBGE code. The name is compared ignoring case, accents and repeated spaces, and never by fragment |
+| `safra` | `str \| None` | Same formats as `credito_rural`; the crop year runs from July to June. `None` (default) returns the municipality's whole history |
+| `produto` | `str \| None` | Same keys and items as `credito_rural`, filtered at the source; `None` (default) returns all products of the municipality |
+| `uf` | `str \| None` | State abbreviation; only disambiguates the municipality name |
+| `as_polars` | `bool` | Return as polars.DataFrame |
+| `return_meta` | `bool` | If True, returns a (DataFrame, MetaInfo) tuple |
+
+**Returns:** one row per source record, with `safra`, `ano_emissao`, `mes_emissao`, `uf`, `cod_municipio` (int, IBGE code), `municipio` (name as the source publishes it, e.g. `SORRISO`), `produto`, `cd_produto`, `finalidade` (always `custeio`), the codes `cd_programa`, `cd_sub_programa`, `cd_fonte_recurso`, `cd_tipo_seguro`, `cd_atividade` and `cd_modalidade`, `valor` (R$), `area_financiada` (ha) and `fonte` (`bcb_odata`). The `produto` column carries the normalised source name (e.g. `cana-de-acucar`), which may differ from the alias accepted in the argument.
+
+- **Operating costs only.** The municipal investment entity (`InvestMunicipioProduto`) has no IBGE code, and SICOR does not publish marketing by municipality and product.
+- **No contract count**: the municipal entity does not publish it.
+- **Codes only for dimensions**: programme, funding source, activity and modality come as the source code, without a name.
+- **Calendar year**: the output carries `ano_emissao` and `mes_emissao`; the calendar year comes from a `groupby`.
+- **A missing, ambiguous or other-state municipality** raises `InvalidParameterError` before any request, with the candidates in the message. So does an invalid `uf`.
+- **A product without records in the municipality**, or a municipality without operating costs in the crop year, returns an empty DataFrame with the contract's columns and types.
+- **Crop year in progress**: `UserWarning` and `safra_em_curso`/`meses_cobertos` in `MetaInfo.source_details`, as in `credito_rural`.
+- **No BigQuery fallback**: `attempted_sources` is `["bcb_odata"]`.
+
+**Example:**
+
+```python
+from agrobr import bcb
+
+# Operating costs of Sorriso/MT in crop year 2023/24, all products
+df = await bcb.credito_rural_municipio("Sorriso", safra="2023/24")
+
+# By IBGE code and one product
+df = await bcb.credito_rural_municipio(5107925, safra="2023/24", produto="soja")
+
+# By product and calendar year, with the municipality's whole history
+df = await bcb.credito_rural_municipio("Sorriso", uf="MT")
+por_ano = df.groupby(["ano_emissao", "produto"])[["valor", "area_financiada"]].sum()
 ```
 
 ### `sgs`
