@@ -9,7 +9,7 @@ Source-API contract for `bcb.focus()`, registered as `bcb_focus`. Its constant i
 | `data_referencia` | text | No | Annual YYYY or monthly MM/YYYY forecast horizon |
 | `media`, `mediana`, `desvio_padrao`, `minimo`, `maximo` | float64 | Yes | Published finite statistics, without additional rounding |
 | `numero_respondentes` | Int64 | Yes | Published integer between 0 and 2³¹−1 |
-| `base_calculo` | Int64 | Yes | Published code between 0 and 2³¹−1, without remapping |
+| `base_calculo` | Int64 | Yes | Published code between 0 and 2³¹−1, without remapping. BCB: 0 uses the most recent forecasts submitted from the 30th day before the calculation date, 1 from the 4th business day before; filter one base before comparing or aggregating |
 | `periodicidade` | text | No | `anual` or `mensal`, from the selected entity |
 | `indicador_detalhe` | text | Yes | Published annual detail; null in the monthly entity |
 

@@ -9,7 +9,7 @@ Contrato da API de fonte `bcb.focus()`, registrado como `bcb_focus`. A constante
 | `data_referencia` | texto | Não | Horizonte anual YYYY ou mensal MM/YYYY |
 | `media`, `mediana`, `desvio_padrao`, `minimo`, `maximo` | float64 | Sim | Estatísticas finitas publicadas, sem arredondamento adicional |
 | `numero_respondentes` | Int64 | Sim | Inteiro publicado entre 0 e 2³¹−1 |
-| `base_calculo` | Int64 | Sim | Código publicado entre 0 e 2³¹−1, sem remapeamento |
+| `base_calculo` | Int64 | Sim | Código publicado entre 0 e 2³¹−1, sem remapeamento. BCB: 0 usa as expectativas mais recentes informadas a partir do 30º dia anterior à data de cálculo, 1 a partir do 4º dia útil anterior; filtre uma base antes de comparar ou agregar |
 | `periodicidade` | texto | Não | `anual` ou `mensal`, conforme a entidade selecionada |
 | `indicador_detalhe` | texto | Sim | Dimensão anual publicada; nulo na entidade mensal |
 
