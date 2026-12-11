@@ -797,8 +797,11 @@ async def balanco(
         not isinstance(produto, str)
         or regions.remover_acentos(produto).casefold() not in constants.CONAB_BALANCO_PRODUTOS
     ):
+        chave = regions.remover_acentos(produto).casefold() if isinstance(produto, str) else ""
+        outro_caminho = constants.CONAB_BALANCO_OUTRO_CAMINHO.get(chave)
+        detalhe = f": {outro_caminho}" if outro_caminho else ""
         raise InvalidParameterError(
-            f"Produto do balanço CONAB {produto!r} inválido. "
+            f"Produto do balanço CONAB {produto!r} inválido{detalhe}. "
             f"Válidos: {list(constants.CONAB_BALANCO_PRODUTOS)}"
         )
     logger.info(

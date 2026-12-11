@@ -134,6 +134,8 @@ DataFrame with columns:
 
 All eight metrics use float64, including empty results. `levantamento` and `demanda_total` are always present and remain null when unpublished. The balance's `schema_version` metadata is `1.1`.
 
+**Coffee and sugarcane.** Neither is in the balance: `conab.balanco('cafe')` and `conab.balanco('cana')` raise `InvalidParameterError` before any request, and the message points to where the data is. Brazil's coffee supply and demand comes from `usda.psd('cafe')`, in thousand 60 kg bags. agrobr has no supply and demand balance for sugarcane: area, yield and production by state and year come from `conab.serie_historica('cana')`, and Brazil's sugar supply and demand from `usda.psd('acucar')`. `usda.psd` requires a USDA API key.
+
 **Example:**
 
 ```python

@@ -233,3 +233,22 @@ async def test_balanco_recusa_produto_desconhecido_antes_da_rede(monkeypatch: py
     assert str(erro.value).endswith(
         "Válidos: ['soja', 'milho', 'arroz', 'feijao', 'trigo', 'algodao']"
     )
+
+
+@pytest.mark.parametrize(
+    ("produto", "destinos"),
+    [
+        ("Café", ["usda.psd('cafe')"]),
+        ("cana", ["conab.serie_historica('cana')", "usda.psd('acucar')"]),
+    ],
+)
+async def test_balanco_cafe_e_cana_apontam_outro_caminho_antes_da_rede(
+    monkeypatch: pytest.MonkeyPatch, produto: str, destinos: list[str]
+):
+    visto = helpers.install_replay_http(
+        monkeypatch, {"requests": []}, Path(helpers.__file__).parent
+    )
+    with helpers.levanta_exatamente(InvalidParameterError, match="balanço CONAB") as erro:
+        await api.balanco(produto)
+    assert visto == {"served": [], "unmatched": []}
+    assert all(destino in str(erro.value) for destino in destinos)

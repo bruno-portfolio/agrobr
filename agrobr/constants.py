@@ -567,6 +567,19 @@ CONAB_BRASIL_TOTAL_PARTES: tuple[
 
 CONAB_BALANCO_PRODUTOS = ("soja", "milho", "arroz", "feijao", "trigo", "algodao")
 
+CONAB_BALANCO_OUTRO_CAMINHO = {
+    "cafe": (
+        "o café não sai no boletim de grãos, de onde vem o balanço; oferta e demanda do café "
+        "no Brasil estão em "
+        "usda.psd('cafe'), em mil sacas de 60 kg, com chave da API do USDA"
+    ),
+    "cana": (
+        "a lib não tem balanço de oferta e demanda da cana; área, produtividade e produção "
+        "por UF e ano estão em conab.serie_historica('cana'), e oferta e demanda do açúcar "
+        "no Brasil em usda.psd('acucar'), com chave da API do USDA"
+    ),
+}
+
 CONAB_BALANCO_DTYPES = {
     "estoque_inicial": "float64",
     "producao": "float64",

@@ -134,6 +134,8 @@ DataFrame com colunas:
 
 As oito métricas são float64, inclusive em resultados vazios. `levantamento` e `demanda_total` estão sempre presentes, com nulo quando não publicados. O metadado `schema_version` do balanço é `1.1`.
 
+**Café e cana.** Nenhum dos dois está no balanço: `conab.balanco('cafe')` e `conab.balanco('cana')` levantam `InvalidParameterError` antes da rede, e a mensagem aponta onde está o dado. Oferta e demanda do café no Brasil vêm de `usda.psd('cafe')`, em mil sacas de 60 kg. A lib não tem balanço de oferta e demanda da cana: área, produtividade e produção por UF e ano vêm de `conab.serie_historica('cana')`, e oferta e demanda do açúcar no Brasil, de `usda.psd('acucar')`. `usda.psd` exige chave da API do USDA.
+
 **Exemplo:**
 
 ```python
