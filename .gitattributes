@@ -29,6 +29,7 @@ tests/golden_data/comexstat/integridade20260908/** -text
 tests/golden_data/comexstat/ncm_oficial_20260922/** -text
 tests/golden_data/comtrade/selecao_20260906/** -text
 tests/golden_data/conab/safra_2025_26_agosto/** -text
+tests/golden_data/conab/selecao_20260906/** -text
 tests/golden_data/conab/levantamento_12_2024_25_20260922/** -text
 tests/golden_data/conab/serie_historica_20260917/** -text
 tests/golden_data/conab/serie_historica_zeros_20260923/** -text
