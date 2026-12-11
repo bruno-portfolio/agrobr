@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -108,6 +108,89 @@ def _evict(connection: duckdb.DuckDBPyConnection) -> None:
         )
 
 
+class Writer:
+    """Grava uma revisão em lotes numa transação só.
+
+    Nada fica visível antes do `commit`; `close` sem `commit` desfaz tudo e a
+    revisão anterior da mesma chave continua servida. A conexão e o `_lock` ficam
+    presos do primeiro `append` até o `close`. O lote entra no DuckDB pelo nome do
+    parâmetro (replacement scan): `register` dentro da transação seguraria cada
+    quadro até o fim dela.
+    """
+
+    def __init__(self, revision_key: str, safra: str, resource: acquisition.HTTPResource) -> None:
+        self._revision_key = revision_key
+        self._safra = safra
+        self._resource = resource
+        self._stack = ExitStack()
+        self._connection: duckdb.DuckDBPyConnection | None = None
+        self._superseded = False
+
+    def _open(self) -> duckdb.DuckDBPyConnection:
+        if self._connection is None:
+            connection = self._stack.enter_context(_connection())
+            connection.execute(f"SET memory_limit = '{constants.ZARC_STORE_WRITE_MEMORY_LIMIT}'")
+            connection.execute("BEGIN TRANSACTION")
+            previous = connection.execute(
+                "SELECT received_at AT TIME ZONE 'UTC' FROM tabuas_detalhes WHERE revision_key = ?",
+                [self._revision_key],
+            ).fetchone()
+            self._superseded = (
+                previous is not None
+                and previous[0].replace(tzinfo=UTC) > self._resource.received_at
+            )
+            if not self._superseded:
+                for table in ("tabuas", "tabuas_detalhes"):
+                    connection.execute(
+                        f"DELETE FROM {table} WHERE revision_key = ?", [self._revision_key]
+                    )
+            self._connection = connection
+        return self._connection
+
+    def append(self, lote: pd.DataFrame) -> bool:
+        if list(lote.columns) != list(constants.ZARC_OUTPUT_COLUMNS):
+            raise ValueError("Colunas do cache ZARC incompatíveis")
+        connection = self._open()
+        if not self._superseded:
+            connection.execute(
+                "INSERT INTO tabuas SELECT *, ?, ?, ?, ? FROM lote",
+                [
+                    self._revision_key,
+                    self._resource.sha256,
+                    self._safra,
+                    self._resource.received_at,
+                ],
+            )
+        return not self._superseded
+
+    def commit(self, details: StoredDetails) -> bool:
+        if details.resource != self._resource:
+            raise ValueError("Recibo do cache ZARC difere da aquisição")
+        connection = self._open()
+        try:
+            if self._superseded:
+                return False
+            connection.execute(
+                "INSERT INTO tabuas_detalhes VALUES (?, ?, ?, ?, ?)",
+                [
+                    self._revision_key,
+                    self._resource.sha256,
+                    self._safra,
+                    details.model_dump_json(),
+                    self._resource.received_at,
+                ],
+            )
+            _evict(connection)
+            connection.execute("COMMIT")
+            return True
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._connection = None
+        self._stack.close()
+
+
 def store(
     revision_key: str,
     sha256: str,
@@ -117,38 +200,18 @@ def store(
 ) -> None:
     if sha256 != details.resource.sha256:
         raise ValueError("SHA do cache ZARC difere da aquisição")
-    if list(frame.columns) != list(constants.ZARC_OUTPUT_COLUMNS):
-        raise ValueError("Colunas do cache ZARC incompatíveis")
-    received_at = details.resource.received_at
-    with _connection() as connection:
-        connection.execute("BEGIN TRANSACTION")
-        previous = connection.execute(
-            "SELECT received_at AT TIME ZONE 'UTC' FROM tabuas_detalhes WHERE revision_key = ?",
-            [revision_key],
-        ).fetchone()
-        if previous is not None and previous[0].replace(tzinfo=UTC) > received_at:
-            connection.execute("ROLLBACK")
-            return
-        for table in ("tabuas", "tabuas_detalhes"):
-            connection.execute(f"DELETE FROM {table} WHERE revision_key = ?", [revision_key])
-        for start in range(0, len(frame), constants.ZARC_STORE_BATCH_ROWS):
-            connection.register(
-                "zarc_batch", frame.iloc[start : start + constants.ZARC_STORE_BATCH_ROWS]
-            )
-            connection.execute(
-                "INSERT INTO tabuas SELECT *, ?, ?, ?, ? FROM zarc_batch",
-                [revision_key, sha256, safra, received_at],
-            )
-            connection.unregister("zarc_batch")
-        connection.execute(
-            "INSERT INTO tabuas_detalhes VALUES (?, ?, ?, ?, ?)",
-            [revision_key, sha256, safra, details.model_dump_json(), received_at],
-        )
-        _evict(connection)
-        connection.execute("COMMIT")
+    writer = Writer(revision_key, safra, details.resource)
+    try:
+        for start in range(0, max(len(frame), 1), constants.ZARC_STORE_BATCH_ROWS):
+            writer.append(frame.iloc[start : start + constants.ZARC_STORE_BATCH_ROWS])
+        writer.commit(details)
+    finally:
+        writer.close()
 
 
-def query(revision_key: str, selected: query_models.ZarcQuery) -> pd.DataFrame:
+def query(
+    revision_key: str, selected: query_models.ZarcQuery, raw_sha256: str | None = None
+) -> pd.DataFrame:
     predicates = ["revision_key = ?"]
     values: list[Any] = [revision_key]
     for name, value in [
@@ -165,8 +228,11 @@ def query(revision_key: str, selected: query_models.ZarcQuery) -> pd.DataFrame:
         values.append(selected.municipio)
     projection = ", ".join(f'"{name}"' for name in constants.ZARC_OUTPUT_COLUMNS)
     with _connection() as connection:
-        if _entry(connection, revision_key) is None:
+        entry = _entry(connection, revision_key)
+        if entry is None:
             raise KeyError("Revisão ZARC ausente ou expirada")
+        if raw_sha256 not in (None, entry.raw_sha256):
+            raise KeyError("Revisão ZARC regravada por outra aquisição")
         frame = connection.execute(
             f"SELECT {projection} FROM tabuas WHERE {' AND '.join(predicates)} "
             "ORDER BY registro_origem",

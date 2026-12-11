@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import re
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import IO
 
 import httpx
 
@@ -97,6 +102,59 @@ async def _get(url: str, *, csv: bool) -> tuple[httpx.Response, acquisition.HTTP
     return response, captured
 
 
+async def _download_to_file(url: str, target: IO[bytes]) -> acquisition.HTTPResource:
+    transferred = 0
+    digest = hashlib.sha256()
+    async with httpx.AsyncClient(
+        timeout=TIMEOUT,
+        headers=UserAgentRotator.get_headers(source="zarc"),
+        follow_redirects=True,
+        event_hooks={"request": [_CSV_NA_ORIGEM]},
+    ) as session:
+
+        async def attempt() -> httpx.Response:
+            nonlocal transferred, digest
+            target.seek(0)
+            target.truncate()
+            digest = hashlib.sha256()
+            async with session.stream("GET", url) as streamed:
+                if streamed.is_success:
+                    async for chunk in streamed.aiter_bytes():
+                        transferred += len(chunk)
+                        if (
+                            target.tell() + len(chunk) > constants.ZARC_MAX_DOWNLOAD_BYTES
+                            or transferred > constants.ZARC_MAX_TRANSFER_BYTES
+                        ):
+                            raise ResourceLimitError(
+                                "zarc", "Download excede o orçamento de bytes", url=url
+                            )
+                        target.write(chunk)
+                        digest.update(chunk)
+                return streamed
+
+        response = await retry_on_status(attempt, source="zarc")
+        responses.raise_for_status(response, source="zarc")
+    size = target.tell()
+    total = _tamanho_publicado(response.headers)
+    if total is not None and total != size:
+        raise SourceUnavailableError(
+            source="zarc", url=url, last_error=f"download incompleto: {size} de {total} bytes"
+        )
+    target.seek(0)
+    io_utils.validate_download(
+        target.read(max(512, MIN_CSV_SIZE)),
+        kinds=("csv",),
+        source="zarc",
+        url=url,
+        min_size=MIN_CSV_SIZE,
+    )
+    target.seek(0)
+    logger.info("zarc_download_ok", source="zarc", size_bytes=size)
+    return acquisition.resource_from_headers(
+        response, url, sha256=digest.hexdigest(), size_bytes=size, published_size_bytes=total
+    )
+
+
 async def discover_catalog() -> catalog.Catalog:
     url = models.build_ckan_package_url(models.DATASET_SLUG)
     response, captured = await _get(url, csv=False)
@@ -111,6 +169,15 @@ async def discover_resources() -> list[dict[str, str]]:
 async def download_acquisition(url: str) -> acquisition.HTTPAcquisition:
     _, captured = await _get(url, csv=True)
     return captured
+
+
+@asynccontextmanager
+async def open_acquisition(
+    url: str,
+) -> AsyncIterator[tuple[acquisition.HTTPResource, IO[bytes]]]:
+    """Baixa o CSV para um arquivo temporário, apagado ao sair do bloco, posicionado no início."""
+    with tempfile.TemporaryFile(mode="w+b", prefix="agrobr-zarc-") as target:
+        yield await _download_to_file(url, target), target
 
 
 async def download_csv(url: str) -> bytes:

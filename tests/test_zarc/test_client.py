@@ -44,6 +44,64 @@ async def test_orcamento_aborta_antes_do_resto_do_stream(monkeypatch, csv, limit
     assert stream.closed
 
 
+@pytest.mark.parametrize("limit", ["ZARC_MAX_DOWNLOAD_BYTES", "ZARC_MAX_TRANSFER_BYTES"])
+async def test_orcamento_do_download_em_arquivo(monkeypatch, limit):
+    monkeypatch.setattr(constants, limit, 5)
+    stream = TrackedAsyncStream([b"1234", b"5678", b"not downloaded"])
+    original = httpx.AsyncClient
+    monkeypatch.setattr(
+        client.httpx,
+        "AsyncClient",
+        lambda **kwargs: original(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=stream)), **kwargs
+        ),
+    )
+    with levanta_exatamente(ResourceLimitError, match="orçamento"):
+        async with client.open_acquisition("https://dados.agricultura.gov.br/resource"):
+            pass
+    assert stream.received == 2
+    assert stream.closed
+
+
+async def test_open_acquisition_mesmo_recibo_e_bytes_do_download_em_memoria(zarc_replay):
+    url = "https://dados.agricultura.gov.br/perene.csv"
+    body = zarc_replay["bodies"]["perene"]
+    captured = await client.download_acquisition(url)
+    async with client.open_acquisition(url) as (resource, target):
+        assert target.read() == body
+    assert resource.model_dump(exclude={"received_at"}) == captured.resource.model_dump(
+        exclude={"received_at"}
+    )
+    assert resource.sha256 == hashlib.sha256(body).hexdigest()
+    assert resource.published_size_bytes == len(body)
+
+
+async def test_open_acquisition_nova_tentativa_recomeca_arquivo_e_hash(monkeypatch):
+    body = (Path(__file__).parents[1] / "golden_data/zarc/selecao_20260907/perene.csv").read_bytes()
+    original = httpx.AsyncClient
+
+    class Cortado(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield body[:1000]
+            raise httpx.RemoteProtocolError("conexão cortada")
+
+    respostas = iter([httpx.Response(200, stream=Cortado()), httpx.Response(200, content=body)])
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: original(
+            transport=httpx.MockTransport(lambda _: next(respostas)), **kwargs
+        ),
+    )
+    async with client.open_acquisition("https://dados.agricultura.gov.br/perene.csv") as (
+        resource,
+        target,
+    ):
+        assert target.read() == body
+    assert resource.size_bytes == len(body)
+    assert resource.sha256 == hashlib.sha256(body).hexdigest()
+
+
 @pytest.mark.asyncio
 async def test_discover_legacy_resources_keeps_four_fields(zarc_replay):
     resources = await client.discover_resources()

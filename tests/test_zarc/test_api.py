@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
@@ -16,8 +18,11 @@ from agrobr.exceptions import (
     ParseError,
     SourceUnavailableError,
 )
-from agrobr.zarc import api, cache, client, parser, store
+from agrobr.zarc import api, cache, client, parser, query, store
 from tests.helpers import levanta_exatamente, zarc_csv
+
+_APPEND = store.Writer.append
+_COMMIT = store.Writer.commit
 
 
 @pytest.mark.asyncio
@@ -121,15 +126,15 @@ async def test_pedaco_de_nome_de_municipio_falha_antes_da_rede_com_candidatos(za
 @pytest.mark.parametrize("fetch", [api.zoneamento, datasets.zoneamento_agricola])
 async def test_cultura_fora_catalogo_falha_antes_da_rede(zarc_replay, monkeypatch, fetch):
     catalog = AsyncMock(side_effect=AssertionError("catalog accessed"))
-    download = AsyncMock(side_effect=AssertionError("CSV downloaded"))
+    download = Mock(side_effect=AssertionError("CSV downloaded"))
     cached = Mock(side_effect=AssertionError("cache accessed"))
     monkeypatch.setattr(client, "discover_catalog", catalog)
-    monkeypatch.setattr(client, "download_acquisition", download)
+    monkeypatch.setattr(client, "open_acquisition", download)
     monkeypatch.setattr(cache, "get_catalog", cached)
     with pytest.raises(InvalidParameterError, match="abobrinha"):
         await fetch(produto="abobrinha", uf="SP")
     catalog.assert_not_awaited()
-    download.assert_not_awaited()
+    download.assert_not_called()
     cached.assert_not_called()
     assert not zarc_replay["requests"]
 
@@ -171,12 +176,9 @@ async def test_cache_hit_retains_acquisition_and_independent_outputs(zarc_replay
 @pytest.mark.asyncio
 async def test_store_hit_skips_download_and_parser_with_identical_details(zarc_replay, monkeypatch):
     first, first_meta = await api.zoneamento(produto="soja", uf="MT", return_meta=True)
-    monkeypatch.setattr(
-        client, "download_acquisition", AsyncMock(side_effect=AssertionError("download"))
-    )
-    monkeypatch.setattr(
-        parser, "parse_tabua_risco_bundle", Mock(side_effect=AssertionError("parse"))
-    )
+    monkeypatch.setattr(client, "open_acquisition", Mock(side_effect=AssertionError("download")))
+    for name in ("iter_tabua_risco", "parse_tabua_risco_arquivo"):
+        monkeypatch.setattr(parser, name, Mock(side_effect=AssertionError(name)))
     second, second_meta = await api.zoneamento(produto="soja", uf="MT", return_meta=True)
     pd.testing.assert_frame_equal(first, second)
     assert first_meta.source_details["cache"]["status"] == "store_miss"
@@ -238,7 +240,7 @@ async def test_corrupt_database_warns_and_returns_downloaded_table(zarc_replay, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", [duckdb.IOException("database locked"), OSError("disk full")])
 async def test_store_failure_does_not_fail_query(zarc_replay, monkeypatch, error):
-    monkeypatch.setattr(store, "store", Mock(side_effect=error))
+    monkeypatch.setattr(store.Writer, "append", Mock(side_effect=error))
     warning = Mock()
     monkeypatch.setattr(api.logger, "warning", warning)
     frame, meta = await api.zoneamento(return_meta=True)
@@ -254,7 +256,7 @@ async def test_bypass_reads_and_writes_neither_cache(zarc_replay, monkeypatch):
     old = store.path().read_bytes()
     for name in ("get_catalog", "put_catalog"):
         monkeypatch.setattr(cache, name, Mock(side_effect=AssertionError(name)))
-    for name in ("lookup", "query", "store"):
+    for name in ("lookup", "query", "store", "Writer"):
         monkeypatch.setattr(store, name, Mock(side_effect=AssertionError(name)))
     _, meta = await api.zoneamento(return_meta=True, use_cache=False)
     assert len(zarc_replay["requests"]) == 4
@@ -353,8 +355,166 @@ async def test_contract_is_mandatory(zarc_replay, monkeypatch, return_meta):
     monkeypatch.setattr(contracts, "validate_dataset", reject)
     with pytest.raises(ContractViolationError):
         await api.zoneamento(return_meta=return_meta)
-    assert not store.path().exists()
     assert len(zarc_replay["requests"]) == 2
+    assert _revisoes_gravadas() == (21, 1)
+
+
+def _revisoes_gravadas() -> tuple[int, int]:
+    with duckdb.connect(str(store.path()), read_only=True) as connection:
+        linhas = connection.execute("SELECT count(*) FROM tabuas").fetchone()
+        detalhes = connection.execute("SELECT count(*) FROM tabuas_detalhes").fetchone()
+    assert linhas is not None and detalhes is not None
+    return linhas[0], detalhes[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs", [{}, {"uf": "MT"}])
+async def test_primeira_chamada_com_cache_igual_a_sem_cache(zarc_replay, monkeypatch, kwargs):
+    monkeypatch.setattr(constants, "ZARC_STORE_BATCH_ROWS", 4)
+    miss, initial = await api.zoneamento(**kwargs, return_meta=True)
+    hit, cached = await api.zoneamento(**kwargs, return_meta=True)
+    bypass, direct = await api.zoneamento(**kwargs, return_meta=True, use_cache=False)
+    status = [meta.source_details["cache"]["status"] for meta in (initial, cached, direct)]
+    assert status == ["store_miss", "store_hit", "bypass"]
+    pd.testing.assert_frame_equal(miss, hit)
+    pd.testing.assert_frame_equal(miss, bypass)
+    assert (
+        initial.source_details["parser"]
+        == cached.source_details["parser"]
+        == direct.source_details["parser"]
+    )
+    assert _revisoes_gravadas() == (21, 1)
+    assert len(zarc_replay["requests"]) == 4
+
+
+@pytest.mark.asyncio
+async def test_falha_no_meio_da_varredura_nao_deixa_revisao_conferida(zarc_replay, monkeypatch):
+    monkeypatch.setattr(constants, "ZARC_STORE_BATCH_ROWS", 1)
+    zarc_replay["bodies"]["2026_2027"] = zarc_csv([{}, {}, {"dec1": "invalid"}])
+    with pytest.raises(ParseError):
+        await api.zoneamento()
+    assert _revisoes_gravadas() == (0, 0)
+    zarc_replay["bodies"]["2026_2027"] = zarc_csv([{}, {}, {}])
+    frame, meta = await api.zoneamento(return_meta=True)
+    assert len(frame) == 3
+    assert meta.source_details["cache"]["status"] == "store_miss"
+    assert len(zarc_replay["requests"]) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [duckdb.IOException("database locked"), OSError("disk full")])
+@pytest.mark.parametrize("etapa", ["append", "commit"])
+async def test_falha_de_gravacao_ainda_devolve_o_resultado(zarc_replay, monkeypatch, error, etapa):
+    monkeypatch.setattr(constants, "ZARC_STORE_BATCH_ROWS", 4)
+    original = store.Writer.append
+    chamadas = []
+
+    def append(writer, lote):
+        chamadas.append(len(lote))
+        if len(chamadas) == 2:
+            raise error
+        return original(writer, lote)
+
+    falha = append if etapa == "append" else Mock(side_effect=error)
+    monkeypatch.setattr(store.Writer, etapa, falha)
+    warning = Mock()
+    monkeypatch.setattr(api.logger, "warning", warning)
+    frame, meta = await api.zoneamento(uf="MT", return_meta=True)
+    assert meta.source_details["cache"]["status"] == "store_error"
+    assert [call.args[0] for call in warning.call_args_list] == ["zarc_store_write_failed"]
+    assert len(zarc_replay["requests"]) == 2
+    assert _revisoes_gravadas() == (0, 0)
+    bypass, direct = await api.zoneamento(uf="MT", return_meta=True, use_cache=False)
+    pd.testing.assert_frame_equal(frame, bypass)
+    assert meta.source_details["parser"] == direct.source_details["parser"]
+
+
+@pytest.mark.asyncio
+async def test_violacao_de_contrato_fora_do_recorte_nao_derruba_a_chamada(zarc_replay, monkeypatch):
+    zarc_replay["bodies"]["2026_2027"] = zarc_csv([{}, {"Nome_cultura": "Arroz", "UF": "GO"}])
+
+    def reject(frame, name):
+        if frame["uf"].eq("GO").any():
+            raise ContractViolationError(name, "uf GO recusada")
+
+    monkeypatch.setattr(contracts, "validate_dataset", reject)
+    frame = await api.zoneamento(uf="MT")
+    assert frame["uf"].tolist() == ["MT"]
+    with pytest.raises(ContractViolationError):
+        await api.zoneamento(uf="GO")
+
+
+def _gravar_rival(writer, lote, details, **update):
+    rival_resource = writer._resource.model_copy(
+        update={"received_at": writer._resource.received_at + timedelta(seconds=1), **update}
+    )
+    rival = store.Writer(writer._revision_key, writer._safra, rival_resource)
+    _APPEND(rival, lote.iloc[:1])
+    _COMMIT(rival, store.StoredDetails(resource=rival_resource, parser=details))
+
+
+@pytest.mark.asyncio
+async def test_aquisicao_superada_sai_no_primeiro_lote(zarc_replay, monkeypatch):
+    monkeypatch.setattr(constants, "ZARC_STORE_BATCH_ROWS", 1)
+    original = store.Writer.append
+    chamadas = []
+
+    def append(writer, lote):
+        if not chamadas:
+            with pytest.raises(ValueError, match="Colunas"):
+                original(writer, lote.drop(columns="registro_origem"))
+            outro = writer._resource.model_copy(update={"sha256": "0" * 64})
+            with pytest.raises(ValueError, match="Recibo"):
+                writer.commit(store.StoredDetails(resource=outro, parser={}))
+            _gravar_rival(writer, lote, {})
+        chamadas.append(len(lote))
+        return original(writer, lote)
+
+    monkeypatch.setattr(store.Writer, "append", append)
+    varreduras = Mock(wraps=parser.parse_tabua_risco_arquivo)
+    monkeypatch.setattr(parser, "parse_tabua_risco_arquivo", varreduras)
+    frame, meta = await api.zoneamento(uf="MT", return_meta=True)
+    bypass = await api.zoneamento(uf="MT", use_cache=False)
+    assert chamadas == [1]
+    assert varreduras.call_count == 2
+    assert len(zarc_replay["requests"]) == 4
+    assert meta.source_details["cache"]["status"] == "store_miss"
+    pd.testing.assert_frame_equal(frame, bypass)
+    assert _revisoes_gravadas() == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_leitura_apos_gravar_recusa_revisao_de_outra_aquisicao(zarc_replay, monkeypatch):
+    original = store.Writer.commit
+
+    def commit(writer, details):
+        committed = original(writer, details)
+        lote = store.query(writer._revision_key, query.build_query())
+        _gravar_rival(writer, lote, details.parser, sha256=hashlib.sha256(b"rival").hexdigest())
+        return committed
+
+    monkeypatch.setattr(store.Writer, "commit", commit)
+    warning = Mock()
+    monkeypatch.setattr(api.logger, "warning", warning)
+    frame, meta = await api.zoneamento(uf="MT", return_meta=True)
+    bypass = await api.zoneamento(uf="MT", use_cache=False)
+    assert meta.source_details["cache"]["status"] == "store_error"
+    assert [call.args[0] for call in warning.call_args_list] == ["zarc_store_read_failed"]
+    pd.testing.assert_frame_equal(frame, bypass)
+    assert _revisoes_gravadas() == (1, 1)
+    assert len(zarc_replay["requests"]) == 4
+
+
+@pytest.mark.asyncio
+async def test_tabua_sem_registros_nao_entrega_lote_nem_grava_revisao(zarc_replay, monkeypatch):
+    zarc_replay["bodies"]["2026_2027"] = zarc_csv([])
+    assert list(parser.iter_tabua_risco(io.BytesIO(zarc_csv([])), batch_rows=4)) == []
+    monkeypatch.setattr(store.Writer, "append", Mock(side_effect=AssertionError("append")))
+    _, first = await api.zoneamento(return_meta=True)
+    _, second = await api.zoneamento(return_meta=True)
+    status = [meta.source_details["cache"]["status"] for meta in (first, second)]
+    assert status == ["store_skipped", "store_skipped"]
+    assert len(zarc_replay["requests"]) == 3
 
 
 @pytest.mark.asyncio

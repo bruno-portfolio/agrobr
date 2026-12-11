@@ -31,6 +31,11 @@ def _artigo(url: str) -> ANECArticle:
     )
 
 
+async def _abre_aquisicao_zarc(url: str) -> None:
+    async with zarc_client.open_acquisition(url):
+        pass
+
+
 DOWNLOADS: dict[str, tuple[str, bytes, Callable[[str], Awaitable[Any]]]] = {
     "anda": ("https://anda.org.br/wp-content/uploads/entregas.pdf", PDF, anda_client.download_file),
     "anec": (
@@ -42,6 +47,11 @@ DOWNLOADS: dict[str, tuple[str, bytes, Callable[[str], Awaitable[Any]]]] = {
         "https://dados.agricultura.gov.br/dataset/zarc/resource/1/download/tabua.csv",
         CSV,
         zarc_client.download_acquisition,
+    ),
+    "zarc_arquivo": (
+        "https://dados.agricultura.gov.br/dataset/zarc/resource/1/download/tabua.csv",
+        CSV,
+        _abre_aquisicao_zarc,
     ),
 }
 

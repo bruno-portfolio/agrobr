@@ -44,24 +44,41 @@ class HTTPAcquisition(pydantic.BaseModel):
         return self
 
 
+def resource_from_headers(
+    response: httpx.Response,
+    requested_url: str,
+    *,
+    sha256: str,
+    size_bytes: int,
+    published_size_bytes: int | None,
+) -> HTTPResource:
+    return HTTPResource(
+        requested_url=requested_url,
+        final_url=str(response.url),
+        status_code=response.status_code,
+        received_at=datetime.now(UTC),
+        sha256=sha256,
+        size_bytes=size_bytes,
+        published_size_bytes=published_size_bytes,
+        headers={
+            name: response.headers[name]
+            for name in constants.ZARC_PUBLIC_RESPONSE_HEADERS
+            if name in response.headers
+        },
+    )
+
+
 def from_response(
     response: httpx.Response, requested_url: str, *, published_size_bytes: int | None = None
 ) -> HTTPAcquisition:
     content = response.content
     return HTTPAcquisition(
         content=content,
-        resource=HTTPResource(
-            requested_url=requested_url,
-            final_url=str(response.url),
-            status_code=response.status_code,
-            received_at=datetime.now(UTC),
+        resource=resource_from_headers(
+            response,
+            requested_url,
             sha256=hashlib.sha256(content).hexdigest(),
             size_bytes=len(content),
             published_size_bytes=published_size_bytes,
-            headers={
-                name: response.headers[name]
-                for name in constants.ZARC_PUBLIC_RESPONSE_HEADERS
-                if name in response.headers
-            },
         ),
     )

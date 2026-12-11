@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pandas as pd
@@ -7,6 +8,7 @@ import pytest
 
 from agrobr import constants, contracts
 from agrobr.exceptions import InvalidParameterError, ParseError
+from agrobr.normalize import encoding
 from agrobr.zarc import parser, query
 from tests.helpers import zarc_csv
 
@@ -267,3 +269,58 @@ def test_tabua_real_cheia_vazia_e_contrato_com_os_mesmos_dtypes():
     contrato = contracts.get_contract("zoneamento_agricola").empty_frame()[list(cheio.columns)]
     assert len(cheio) and vazio.empty
     assert vazio.dtypes.to_dict() == cheio.dtypes.to_dict() == contrato.dtypes.to_dict()
+
+
+GOLDEN = ROOT / "tests/golden_data/zarc/selecao_20260907/2026_2027.csv"
+FRONTEIRA_UTF8 = b"a" * ((1 << 20) - 1) + "é".encode() + b"\n"
+
+
+def _lotes(stream, **kwargs):
+    batches = parser.iter_tabua_risco(stream, **kwargs)
+    frames = []
+    while True:
+        try:
+            frames.append(next(batches))
+        except StopIteration as done:
+            return frames, done.value
+
+
+@pytest.mark.parametrize("batch_rows", [1, 4, 21, 100])
+def test_lotes_nunca_passam_do_tamanho_e_somam_a_tabua(batch_rows):
+    content = GOLDEN.read_bytes()
+    bundle = parser.parse_tabua_risco_bundle(content)
+    frames, details = _lotes(io.BytesIO(content), batch_rows=batch_rows)
+    assert all(len(frame) == batch_rows for frame in frames[:-1])
+    assert 1 <= len(frames[-1]) <= batch_rows
+    pd.testing.assert_frame_equal(pd.concat(frames, ignore_index=True), bundle.frame)
+    assert details == bundle.details
+
+
+def test_arquivo_segue_aberto_e_varre_de_novo():
+    stream = io.BytesIO(GOLDEN.read_bytes())
+    first = parser.parse_tabua_risco_arquivo(stream)
+    assert not stream.closed
+    batches = parser.iter_tabua_risco(stream, batch_rows=4)
+    next(batches)
+    batches.close()
+    assert not stream.closed
+    again = parser.parse_tabua_risco_arquivo(stream)
+    pd.testing.assert_frame_equal(again.frame, first.frame)
+    assert again.details == first.details
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\xef\xbb\xbfNome;UF\n",
+        "Feijão;Brasília\n".encode(),
+        "Feijão;Brasília\n".encode("windows-1252"),
+        b"a\x81b\n",
+        FRONTEIRA_UTF8,
+    ],
+    ids=["bom", "utf8", "windows1252", "iso88591", "utf8_na_fronteira_do_bloco"],
+)
+def test_encoding_do_arquivo_igual_ao_dos_bytes(content):
+    stream = io.BytesIO(content)
+    stream.seek(5)
+    assert encoding.detect_encoding_chain_stream(stream) == encoding.detect_encoding_chain(content)

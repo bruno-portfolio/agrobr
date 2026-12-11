@@ -5,16 +5,16 @@ import hashlib
 import io
 import json
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Collection, Generator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 import pandas as pd
 import pydantic
 
 from agrobr import _log, constants
 from agrobr.exceptions import InvalidParameterError, ParseError
-from agrobr.normalize.encoding import detect_encoding_chain
+from agrobr.normalize.encoding import detect_encoding_chain_stream
 
 from . import models
 from ._buffers import ZarcBuffers
@@ -130,8 +130,12 @@ def _renamed_hint(culture: str, cultures: Collection[str]) -> str:
 
 
 def _scan(
-    reader: Any, headers: list[str], query: ZarcQuery | None, expected_safra: str | None
-) -> ZarcParsedTable:
+    reader: Any,
+    headers: list[str],
+    query: ZarcQuery | None,
+    expected_safra: str | None,
+    batch_rows: int | None,
+) -> Generator[pd.DataFrame, None, dict[str, Any]]:
     identity = [
         (index, constants.ZARC_CSV_TO_OUTPUT[name])
         for index, name in enumerate(headers)
@@ -145,6 +149,8 @@ def _scan(
     culture_cache: dict[str, str] = {}
     source_rows = 0
     blank_lines = 0
+    pending = 0
+    selected_rows = 0
     for source_rows, row in enumerate(reader, 1):
         if not row:
             blank_lines += 1
@@ -168,16 +174,24 @@ def _scan(
             distribution[value] += 1
         if _matches(record, culture, query):
             buffers.append(record, culture, season, source_rows)
+            pending += 1
+            if pending == batch_rows:
+                yield buffers.frame()
+                selected_rows += pending
+                buffers = ZarcBuffers()
+                pending = 0
     if query is not None and query.cultura is not None and query.cultura not in cultures:
         raise _missing_culture(query.cultura, expected_safra, cultures)
-    frame = buffers.frame()
+    selected_rows += pending
+    if pending or batch_rows is None:
+        yield buffers.frame()
     details = {
         "parser_version": PARSER_VERSION,
         "layout_fingerprint": _fingerprint(headers),
         "source_rows": source_rows,
         "validated_rows": source_rows - blank_lines,
         "csv_records_read": source_rows,
-        "selected_rows": len(frame),
+        "selected_rows": selected_rows,
         "blank_physical_lines": blank_lines,
         "physical_lines": reader.line_num,
         "eof_reached": True,
@@ -204,26 +218,54 @@ def _scan(
         "multiplicity": "all occurrences preserved; semantic uniqueness not asserted",
         "warnings": [] if source_rows else ["CSV com cabeçalho íntegro e sem registros"],
     }
-    return ZarcParsedTable(frame, details)
+    return details
+
+
+def iter_tabua_risco(
+    stream: IO[bytes],
+    *,
+    query: ZarcQuery | None = None,
+    expected_safra: str | None = None,
+    batch_rows: int | None = None,
+) -> Generator[pd.DataFrame, None, dict[str, Any]]:
+    """Entrega quadros de até `batch_rows` linhas e devolve os detalhes no `return`; não fecha `stream`."""
+    if stream.seek(0, io.SEEK_END) == 0:
+        raise _fail("CSV sem bytes")
+    encoding = detect_encoding_chain_stream(stream)
+    stream.seek(0)
+    text = io.TextIOWrapper(stream, encoding=encoding, newline="")
+    try:
+        reader = csv.reader(text, delimiter=";", strict=True)
+        details = yield from _scan(reader, _header(reader), query, expected_safra, batch_rows)
+    except (csv.Error, UnicodeError, LookupError) as exc:
+        raise _fail(f"CSV inválido: {type(exc).__name__}") from exc
+    finally:
+        text.detach()
+    details["encoding"] = encoding
+    logger.info(
+        "zarc_parse_ok", records=details["selected_rows"], validated=details["validated_rows"]
+    )
+    return details
+
+
+def parse_tabua_risco_arquivo(
+    stream: IO[bytes], *, query: ZarcQuery | None = None, expected_safra: str | None = None
+) -> ZarcParsedTable:
+    batches = iter_tabua_risco(stream, query=query, expected_safra=expected_safra)
+    frames: list[pd.DataFrame] = []
+    while True:
+        try:
+            frames.append(next(batches))
+        except StopIteration as done:
+            return ZarcParsedTable(frames[0], done.value)
 
 
 def parse_tabua_risco_bundle(
     content: bytes, *, query: ZarcQuery | None = None, expected_safra: str | None = None
 ) -> ZarcParsedTable:
-    if not content:
-        raise _fail("CSV sem bytes")
-    try:
-        encoding = detect_encoding_chain(content)
-        with io.TextIOWrapper(io.BytesIO(content), encoding=encoding, newline="") as stream:
-            reader = csv.reader(stream, delimiter=";", strict=True)
-            result = _scan(reader, _header(reader), query, expected_safra)
-    except (csv.Error, UnicodeError, LookupError) as exc:
-        raise _fail(f"CSV inválido: {type(exc).__name__}") from exc
-    result.details["encoding"] = encoding
-    logger.info(
-        "zarc_parse_ok", records=len(result.frame), validated=result.details["validated_rows"]
+    return parse_tabua_risco_arquivo(
+        io.BytesIO(content), query=query, expected_safra=expected_safra
     )
-    return result
 
 
 def parse_tabua_risco(content: bytes) -> pd.DataFrame:

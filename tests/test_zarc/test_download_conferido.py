@@ -117,6 +117,7 @@ async def test_sem_tamanho_publicado_avisa_e_nao_grava(servidor):
 async def test_pacote_do_store_sem_tamanho_conferido_e_baixado_de_novo(servidor, monkeypatch):
     with monkeypatch.context() as gravar_sem_conferir, sem_excecao():
         gravar_sem_conferir.setattr(api, "_conferido", lambda _resource, _details: True)
+        gravar_sem_conferir.setattr(api, "_tamanho_conferido", lambda _resource: True)
         _, antigo = await api.zoneamento(return_meta=True)
 
     with sem_excecao():

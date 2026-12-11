@@ -4,7 +4,7 @@ import copy
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Any, Literal, overload
+from typing import IO, Any, Literal, overload
 
 import duckdb
 import pandas as pd
@@ -20,6 +20,7 @@ from agrobr.utils import result
 from . import acquisition, cache, catalog, client, models, parser, query, store
 
 logger = _log.get_logger(__name__)
+_STORE_ERRORS = (duckdb.Error, OSError, ValueError, TypeError, KeyError, OverflowError)
 
 
 @dataclass(frozen=True)
@@ -58,24 +59,13 @@ def _culture_available(details: dict[str, Any], selected: query.ZarcQuery, safra
         raise parser._missing_culture(selected.cultura, safra, details["cultures"])
 
 
-def _filtered(frame: pd.DataFrame, selected: query.ZarcQuery) -> pd.DataFrame:
-    mask = pd.Series(True, index=frame.index)
-    for name, value in [
-        ("cultura", selected.cultura),
-        ("uf", selected.uf),
-        ("solo_codigo", selected.solo),
-        ("ciclo_codigo", selected.ciclo),
-    ]:
-        if value is not None:
-            mask &= frame[name].eq(value)
-    if selected.municipio is not None:
-        mask &= frame["geocodigo"].eq(selected.municipio)
-    return frame.loc[mask].reset_index(drop=True)
+def _tamanho_conferido(resource: acquisition.HTTPResource) -> bool:
+    return resource.published_size_bytes == resource.size_bytes
 
 
 def _conferido(resource: acquisition.HTTPResource, details: dict[str, Any]) -> bool:
     """O pacote só vai para o store, e só é reusado, com o tamanho conferido e com registros."""
-    return resource.published_size_bytes == resource.size_bytes and details["source_rows"] > 0
+    return _tamanho_conferido(resource) and details["source_rows"] > 0
 
 
 def _cached(
@@ -97,28 +87,78 @@ def _cached(
         frame = store.query(key, selected)
         frame = frame.assign(cod_municipio=regions.cod_municipio(frame["geocodigo"]))
         contracts.validate_dataset(frame, "zoneamento_agricola")
-    except (
-        duckdb.Error,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        OverflowError,
-        ContractViolationError,
-    ) as exc:
+    except (*_STORE_ERRORS, ContractViolationError) as exc:
         logger.warning("zarc_store_read_failed", error=str(exc), error_type=type(exc).__name__)
         return None
     _culture_available(entry.details.parser, selected, safra)
     return frame, entry
 
 
-def _save(key: str, safra: str, frame: pd.DataFrame, details: store.StoredDetails) -> str:
+def _store_failed(event: str, exc: Exception) -> str:
+    logger.warning(event, error=str(exc), error_type=type(exc).__name__)
+    return "store_error"
+
+
+def _gravar(
+    key: str, safra: str, resource: acquisition.HTTPResource, target: IO[bytes]
+) -> tuple[str, dict[str, Any] | None]:
+    """Grava a tábua inteira no store, lote a lote, numa transação só.
+
+    Devolve o status e os detalhes do parser só quando o store serve a revisão;
+    sem detalhes, o chamador lê de novo o arquivo com o filtro da consulta.
+    """
+    if not _tamanho_conferido(resource):
+        return "store_skipped", None
+    writer = store.Writer(key, safra, resource)
+    batches = parser.iter_tabua_risco(
+        target, expected_safra=safra, batch_rows=constants.ZARC_STORE_BATCH_ROWS
+    )
     try:
-        store.store(key, details.resource.sha256, safra, frame, details)
-    except (duckdb.Error, OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-        logger.warning("zarc_store_write_failed", error=str(exc), error_type=type(exc).__name__)
-        return "store_error"
-    return "store_miss"
+        while True:
+            try:
+                lote = next(batches)
+            except StopIteration as done:
+                details: dict[str, Any] = done.value
+                break
+            try:
+                aceito = writer.append(lote)
+            except _STORE_ERRORS as exc:
+                return _store_failed("zarc_store_write_failed", exc), None
+            del lote
+            if not aceito:
+                return "store_miss", None
+        if not _conferido(resource, details):
+            return "store_skipped", None
+        try:
+            committed = writer.commit(store.StoredDetails(resource=resource, parser=details))
+        except _STORE_ERRORS as exc:
+            return _store_failed("zarc_store_write_failed", exc), None
+    finally:
+        batches.close()
+        writer.close()
+    return "store_miss", details if committed else None
+
+
+def _select(
+    key: str,
+    selected_query: query.ZarcQuery,
+    safra: str,
+    resource: acquisition.HTTPResource,
+    target: IO[bytes],
+    use_cache: bool,
+) -> tuple[pd.DataFrame, dict[str, Any], str]:
+    status = "bypass"
+    if use_cache:
+        status, details = _gravar(key, safra, resource, target)
+        if details is not None:
+            _culture_available(details, selected_query, safra)
+            try:
+                frame = store.query(key, selected_query, resource.sha256)
+                return frame, details, status
+            except _STORE_ERRORS as exc:
+                status = _store_failed("zarc_store_read_failed", exc)
+    bundle = parser.parse_tabua_risco_arquivo(target, query=selected_query, expected_safra=safra)
+    return bundle.frame, bundle.details, status
 
 
 async def _load(
@@ -145,35 +185,17 @@ async def _load(
     io_utils.validate_download_url(
         selected.url, base_url=constants.URLS[constants.Fonte.ZARC]["base"], source="zarc"
     )
-    captured = await client.download_acquisition(selected.url)
-    fetch_ms = int((time.monotonic() - started) * 1000)
-    parse_started = time.monotonic()
-    bundle = parser.parse_tabua_risco_bundle(
-        captured.content, query=None if use_cache else selected_query, expected_safra=safra
-    )
-    resource = captured.resource
-    del captured
-    frame = bundle.frame.assign(cod_municipio=regions.cod_municipio(bundle.frame["geocodigo"]))
+    async with client.open_acquisition(selected.url) as (resource, target):
+        fetch_ms = int((time.monotonic() - started) * 1000)
+        parse_started = time.monotonic()
+        frame, details, status = _select(key, selected_query, safra, resource, target, use_cache)
+    frame = frame.assign(cod_municipio=regions.cod_municipio(frame["geocodigo"]))
     contracts.validate_dataset(frame, "zoneamento_agricola")
     if resource.published_size_bytes is None:
         aviso = "zarc: tamanho do arquivo não conferido (o servidor não informou o total)"
-        bundle.details["warnings"].append(aviso)
+        details["warnings"].append(aviso)
         warnings.warn(aviso, UserWarning, stacklevel=3)
-    status = "bypass"
-    if use_cache:
-        status = (
-            _save(
-                key,
-                safra,
-                bundle.frame,
-                store.StoredDetails(resource=resource, parser=bundle.details),
-            )
-            if _conferido(resource, bundle.details)
-            else "store_skipped"
-        )
-        _culture_available(bundle.details, selected_query, safra)
-        frame = _filtered(frame, selected_query)
-    details = copy.deepcopy(bundle.details)
+    details = copy.deepcopy(details)
     details["selected_rows"] = len(frame)
     return _Selection(
         frame,

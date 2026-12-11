@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -141,6 +143,29 @@ def test_empty_table_and_clear_keep_typed_contract(table):
     store.clear()
     assert store.lookup("empty") is None
     assert store.path().is_file()
+
+
+def test_writer_sem_commit_preserva_a_revisao_anterior(table):
+    captured, bundle, details = table
+    store.store("revision", captured.resource.sha256, "2026/2027", bundle.frame, details)
+    writer = store.Writer("revision", "2026/2027", captured.resource)
+    writer.append(bundle.frame.iloc[:1])
+    writer.close()
+    pd.testing.assert_frame_equal(store.query("revision", query.build_query()), bundle.frame)
+
+
+def test_writer_libera_o_lote_depois_do_append(table):
+    captured, bundle, _details = table
+    writer = store.Writer("revision", "2026/2027", captured.resource)
+    try:
+        lote = bundle.frame.copy()
+        ref = weakref.ref(lote)
+        writer.append(lote)
+        del lote
+        gc.collect()
+        assert ref() is None
+    finally:
+        writer.close()
 
 
 def test_concurrent_writers_keep_complete_revisions_within_limit(table):

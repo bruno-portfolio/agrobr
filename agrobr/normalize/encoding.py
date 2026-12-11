@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import codecs
 from collections.abc import Sequence
+from typing import IO
 
 import chardet
 
@@ -72,6 +73,30 @@ def detect_encoding_chain(content: bytes) -> str:
         if _decodifica(content, enc):
             return enc
     return "iso-8859-1"
+
+
+def detect_encoding_chain_stream(stream: IO[bytes]) -> str:
+    """Mesma cadeia de `detect_encoding_chain` lendo o arquivo por blocos; deixa o cursor onde parou."""
+    stream.seek(0)
+    if stream.read(3) == b"\xef\xbb\xbf":
+        return "utf-8-sig"
+
+    for enc in ("utf-8", "windows-1252"):
+        stream.seek(0)
+        if _decodifica_stream(stream, enc):
+            return enc
+    return "iso-8859-1"
+
+
+def _decodifica_stream(stream: IO[bytes], encoding: str) -> bool:
+    decoder = codecs.getincrementaldecoder(encoding)()
+    try:
+        while bloco := stream.read(1 << 20):
+            decoder.decode(bloco)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _decodifica(content: bytes, encoding: str) -> bool:
