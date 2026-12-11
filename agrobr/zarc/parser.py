@@ -20,10 +20,17 @@ from . import models
 from ._buffers import ZarcBuffers
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from .query import ZarcQuery
+
+    _Fatores = dict[str, tuple[np.ndarray, list[Any]]]
 
 logger = _log.get_logger(__name__)
 PARSER_VERSION = 2
+_PAR_SAFRA = "SafraIni/SafraFin"
+_POSICAO_RISCO = {name: index for index, name in enumerate(models.DEC_COLS)}
+_COLUNA_CSV = {output: name for name, output in constants.ZARC_CSV_TO_OUTPUT.items()}
 
 
 @dataclass(frozen=True)
@@ -129,6 +136,250 @@ def _renamed_hint(culture: str, cultures: Collection[str]) -> str:
     )
 
 
+@dataclass
+class _Varredura:
+    buffers: ZarcBuffers
+    distributions: list[Counter[int | None]]
+    cultures: Counter[str]
+    seasons: Counter[str]
+    culture_cache: dict[str, str]
+    vistos: dict[str, dict[str, Any]]
+    safras: dict[tuple[str, str], str]
+    source_rows: int = 0
+    blank_lines: int = 0
+    pending: int = 0
+    selected_rows: int = 0
+
+
+def _pedacos(reader: Any) -> Generator[tuple[list[list[str]], list[int]], None, None]:
+    """Entrega os registros em pedaços, com a linha física de cada um.
+
+    Em erro de leitura, entrega antes o pedaço parcial e só então repropaga a exceção, para
+    que um registro inválido anterior ao defeito de CSV continue sendo o erro levantado.
+    """
+    rows: list[list[str]] = []
+    lines: list[int] = []
+    try:
+        for row in reader:
+            rows.append(row)
+            lines.append(reader.line_num)
+            if len(rows) == constants.ZARC_PARSE_CHUNK_ROWS:
+                yield rows, lines
+                rows, lines = [], []
+    except (csv.Error, UnicodeError):
+        yield rows, lines
+        raise
+    if rows:
+        yield rows, lines
+
+
+def _por_registro(
+    estado: _Varredura,
+    rows: list[list[str]],
+    lines: list[int],
+    headers: list[str],
+    query: ZarcQuery | None,
+    expected_safra: str | None,
+    batch_rows: int | None,
+) -> Generator[pd.DataFrame, None, None]:
+    identity = [
+        (index, constants.ZARC_CSV_TO_OUTPUT[name])
+        for index, name in enumerate(headers)
+        if name not in models.DEC_COLS
+    ]
+    risks = [headers.index(name) for name in models.DEC_COLS]
+    for row, line in zip(rows, lines, strict=True):
+        estado.source_rows += 1
+        if not row:
+            estado.blank_lines += 1
+            continue
+        if len(row) != len(headers):
+            raise _fail(
+                f"Registro {estado.source_rows}, linha física {line}: largura {len(row)}, esperada {len(headers)}"
+            )
+        values: dict[str, Any] = {name: row[index] for index, name in identity}
+        values["riscos"] = tuple(row[index] for index in risks)
+        record = _record(values, estado.source_rows, line)
+        _expected(record, expected_safra, estado.source_rows)
+        culture = estado.culture_cache.get(record.cultura_original)
+        if culture is None:
+            culture = models.normalize_cultura(record.cultura_original)
+            estado.culture_cache[record.cultura_original] = culture
+        season = models.derive_safra(record.safra_inicio, record.safra_fim)
+        estado.cultures[culture] += 1
+        estado.seasons[season] += 1
+        for distribution, value in zip(estado.distributions, record.riscos, strict=True):
+            distribution[value] += 1
+        if _matches(record, culture, query):
+            estado.buffers.append(record, culture, season, estado.source_rows)
+            estado.pending += 1
+            if estado.pending == batch_rows:
+                yield estado.buffers.frame()
+                estado.selected_rows += estado.pending
+                estado.buffers = ZarcBuffers()
+                estado.pending = 0
+
+
+def _fatorar(rows: list[list[str]], headers: list[str]) -> _Fatores | None:
+    if set(map(len, rows)) != {len(headers)}:
+        return None
+    fatores: _Fatores = {}
+    for name, column in zip(headers, zip(*rows, strict=True), strict=True):
+        if "\0" in "".join(column):
+            return None
+        codes, uniques = pd.factorize(pd.Series(column, dtype=object))
+        fatores[name] = (codes, uniques.tolist())
+    starts, start_values = fatores["SafraIni"]
+    ends, end_values = fatores["SafraFin"]
+    width = len(end_values)
+    codes, pairs = pd.factorize(starts * width + ends)
+    fatores[_PAR_SAFRA] = (
+        codes,
+        [(start_values[pair // width], end_values[pair % width]) for pair in pairs.tolist()],
+    )
+    return fatores
+
+
+def _certificar(estado: _Varredura, fatores: _Fatores, expected_safra: str | None) -> bool:
+    """Valida pelo modelo os valores distintos ainda não vistos, em registros sintéticos.
+
+    Cada registro sintético leva um valor novo de cada coluna (o par de safra conta como uma
+    coluna); só os valores de um registro aceito entram em `vistos`/`safras`.
+    """
+    candidatos: dict[str, list[Any]] = {}
+    rodadas = 0
+    for name, (_, uniques) in fatores.items():
+        if name in ("SafraIni", "SafraFin"):
+            continue
+        vistos: Collection[Any] = estado.safras if name == _PAR_SAFRA else estado.vistos[name]
+        novos = [value for value in uniques if value not in vistos]
+        rodadas = max(rodadas, len(novos))
+        candidatos[name] = novos or uniques[:1]
+    for rodada in range(rodadas):
+        lexemas = {name: novos[rodada % len(novos)] for name, novos in candidatos.items()}
+        pair = lexemas.pop(_PAR_SAFRA)
+        lexemas["SafraIni"], lexemas["SafraFin"] = pair
+        values: dict[str, Any] = {
+            constants.ZARC_CSV_TO_OUTPUT[name]: lexema
+            for name, lexema in lexemas.items()
+            if name not in _POSICAO_RISCO
+        }
+        values["riscos"] = tuple(lexemas[name] for name in models.DEC_COLS)
+        try:
+            record = _record(values, 0, 0)
+            _expected(record, expected_safra, 0)
+        except ParseError:
+            return False
+        for name, lexema in lexemas.items():
+            estado.vistos[name].setdefault(
+                lexema,
+                record.riscos[_POSICAO_RISCO[name]]
+                if name in _POSICAO_RISCO
+                else getattr(record, constants.ZARC_CSV_TO_OUTPUT[name]),
+            )
+        estado.safras.setdefault(pair, models.derive_safra(*pair))
+    return True
+
+
+def _contagens(codes: np.ndarray) -> list[int]:
+    return pd.Series(codes).value_counts(sort=False).sort_index().tolist()
+
+
+def _contar(estado: _Varredura, fatores: _Fatores) -> None:
+    codes, labels = fatores["Nome_cultura"]
+    for label, count in zip(labels, _contagens(codes), strict=True):
+        culture = estado.culture_cache.get(label)
+        if culture is None:
+            culture = models.normalize_cultura(label)
+            estado.culture_cache[label] = culture
+        estado.cultures[culture] += count
+    codes, pairs = fatores[_PAR_SAFRA]
+    for pair, count in zip(pairs, _contagens(codes), strict=True):
+        estado.seasons[estado.safras[pair]] += count
+    for name, distribution in zip(models.DEC_COLS, estado.distributions, strict=True):
+        codes, labels = fatores[name]
+        vistos = estado.vistos[name]
+        for label, count in zip(labels, _contagens(codes), strict=True):
+            distribution[vistos[label]] += count
+
+
+def _selecao(estado: _Varredura, fatores: _Fatores, query: ZarcQuery | None) -> np.ndarray | None:
+    if query is None:
+        return None
+    criterios: list[tuple[str, object, dict[str, Any]]] = [
+        ("Nome_cultura", query.cultura, estado.culture_cache),
+        ("UF", query.uf, estado.vistos["UF"]),
+        ("Cod_Solo", query.solo, estado.vistos["Cod_Solo"]),
+        ("Cod_Ciclo", query.ciclo, estado.vistos["Cod_Ciclo"]),
+        ("geocodigo", query.municipio, estado.vistos["geocodigo"]),
+    ]
+    selecao: np.ndarray | None = None
+    for name, wanted, conversao in criterios:
+        if wanted is None:
+            continue
+        codes, labels = fatores[name]
+        hits = pd.Series([conversao[label] == wanted for label in labels], dtype=bool)
+        hits_codes = hits.to_numpy()[codes]
+        selecao = hits_codes if selecao is None else selecao & hits_codes
+    return selecao
+
+
+def _conversoes(estado: _Varredura, fatores: _Fatores) -> dict[str, tuple[str, list[Any]]]:
+    conversoes: dict[str, tuple[str, list[Any]]] = {
+        "cultura": (
+            "Nome_cultura",
+            [estado.culture_cache[label] for label in fatores["Nome_cultura"][1]],
+        ),
+        "safra": (_PAR_SAFRA, [estado.safras[pair] for pair in fatores[_PAR_SAFRA][1]]),
+    }
+    for name in (*constants.ZARC_STRING_COLUMNS, *constants.ZARC_INTEGER_COLUMNS):
+        if name not in conversoes and name != "registro_origem":
+            source = _COLUNA_CSV[name]
+            vistos = estado.vistos[source]
+            conversoes[name] = (source, [vistos[label] for label in fatores[source][1]])
+    return conversoes
+
+
+def _anexar(
+    estado: _Varredura, fatores: _Fatores, selecao: np.ndarray | None, batch_rows: int | None
+) -> Generator[pd.DataFrame, None, None]:
+    total = len(fatores["Nome_cultura"][0])
+    origem = pd.RangeIndex(estado.source_rows + 1, estado.source_rows + total + 1).to_numpy()
+    estado.source_rows += total
+    if selecao is not None:
+        if not selecao.any():
+            return
+        origem = origem[selecao]
+    conversoes = _conversoes(estado, fatores)
+    codigos = {
+        name: fatores[source][0] if selecao is None else fatores[source][0][selecao]
+        for name, (source, _) in conversoes.items()
+    }
+    inicio = 0
+    while inicio < len(origem):
+        fim = len(origem) if batch_rows is None else inicio + batch_rows - estado.pending
+        trecho = slice(inicio, fim)
+        strings = estado.buffers.strings
+        text: dict[str, list[str]] = {}
+        integers: dict[str, np.ndarray] = {"registro_origem": origem[trecho]}
+        for name, (_, table) in conversoes.items():
+            if name in estado.buffers.text:
+                table = [strings.setdefault(value, value) for value in table]
+                text[name] = (
+                    pd.Series(table, dtype=object).to_numpy()[codigos[name][trecho]].tolist()
+                )
+            else:
+                integers[name] = pd.Series(table, dtype=object).to_numpy()[codigos[name][trecho]]
+        estado.buffers.extend(text, integers)
+        estado.pending += len(origem[trecho])
+        inicio = fim
+        if estado.pending == batch_rows:
+            yield estado.buffers.frame()
+            estado.selected_rows += estado.pending
+            estado.buffers = ZarcBuffers()
+            estado.pending = 0
+
+
 def _scan(
     reader: Any,
     headers: list[str],
@@ -136,63 +387,40 @@ def _scan(
     expected_safra: str | None,
     batch_rows: int | None,
 ) -> Generator[pd.DataFrame, None, dict[str, Any]]:
-    identity = [
-        (index, constants.ZARC_CSV_TO_OUTPUT[name])
-        for index, name in enumerate(headers)
-        if name not in models.DEC_COLS
-    ]
-    risks = [headers.index(name) for name in models.DEC_COLS]
-    buffers = ZarcBuffers()
-    distributions: list[Counter[int | None]] = [Counter() for _ in risks]
-    cultures: Counter[str] = Counter()
-    seasons: Counter[str] = Counter()
-    culture_cache: dict[str, str] = {}
-    source_rows = 0
-    blank_lines = 0
-    pending = 0
-    selected_rows = 0
-    for source_rows, row in enumerate(reader, 1):
-        if not row:
-            blank_lines += 1
-            continue
-        if len(row) != len(headers):
-            raise _fail(
-                f"Registro {source_rows}, linha física {reader.line_num}: largura {len(row)}, esperada {len(headers)}"
+    estado = _Varredura(
+        ZarcBuffers(),
+        [Counter() for _ in models.DEC_COLS],
+        Counter(),
+        Counter(),
+        {},
+        {name: {} for name in headers},
+        {},
+    )
+    for rows, lines in _pedacos(reader):
+        fatores = _fatorar(rows, headers)
+        if fatores is None or not _certificar(estado, fatores, expected_safra):
+            yield from _por_registro(
+                estado, rows, lines, headers, query, expected_safra, batch_rows
             )
-        values: dict[str, Any] = {name: row[index] for index, name in identity}
-        values["riscos"] = tuple(row[index] for index in risks)
-        record = _record(values, source_rows, reader.line_num)
-        _expected(record, expected_safra, source_rows)
-        culture = culture_cache.get(record.cultura_original)
-        if culture is None:
-            culture = models.normalize_cultura(record.cultura_original)
-            culture_cache[record.cultura_original] = culture
-        season = models.derive_safra(record.safra_inicio, record.safra_fim)
-        cultures[culture] += 1
-        seasons[season] += 1
-        for distribution, value in zip(distributions, record.riscos, strict=True):
-            distribution[value] += 1
-        if _matches(record, culture, query):
-            buffers.append(record, culture, season, source_rows)
-            pending += 1
-            if pending == batch_rows:
-                yield buffers.frame()
-                selected_rows += pending
-                buffers = ZarcBuffers()
-                pending = 0
+        else:
+            _contar(estado, fatores)
+            yield from _anexar(estado, fatores, _selecao(estado, fatores, query), batch_rows)
+        del rows, lines, fatores
+    cultures = estado.cultures
     if query is not None and query.cultura is not None and query.cultura not in cultures:
         raise _missing_culture(query.cultura, expected_safra, cultures)
-    selected_rows += pending
-    if pending or batch_rows is None:
-        yield buffers.frame()
+    estado.selected_rows += estado.pending
+    if estado.pending or batch_rows is None:
+        yield estado.buffers.frame()
+    source_rows = estado.source_rows
     details = {
         "parser_version": PARSER_VERSION,
         "layout_fingerprint": _fingerprint(headers),
         "source_rows": source_rows,
-        "validated_rows": source_rows - blank_lines,
+        "validated_rows": source_rows - estado.blank_lines,
         "csv_records_read": source_rows,
-        "selected_rows": selected_rows,
-        "blank_physical_lines": blank_lines,
+        "selected_rows": estado.selected_rows,
+        "blank_physical_lines": estado.blank_lines,
         "physical_lines": reader.line_num,
         "eof_reached": True,
         "risk_statistics": {
@@ -203,11 +431,11 @@ def _scan(
                 "empty_count": distribution[None],
                 "zero_count": distribution[0],
             }
-            for name, distribution in zip(models.DEC_COLS, distributions, strict=True)
+            for name, distribution in zip(models.DEC_COLS, estado.distributions, strict=True)
         },
         "cultures": dict(cultures),
         "culturas_observadas": sorted(cultures),
-        "seasons": dict(seasons),
+        "seasons": dict(estado.seasons),
         "expected_resource_season": expected_safra,
         "origin_position": {
             "base": 1,
@@ -229,6 +457,8 @@ def iter_tabua_risco(
     batch_rows: int | None = None,
 ) -> Generator[pd.DataFrame, None, dict[str, Any]]:
     """Entrega quadros de até `batch_rows` linhas e devolve os detalhes no `return`; não fecha `stream`."""
+    if batch_rows is not None and batch_rows < 1:
+        raise InvalidParameterError(f"batch_rows deve ser ao menos 1: {batch_rows!r}")
     if stream.seek(0, io.SEEK_END) == 0:
         raise _fail("CSV sem bytes")
     encoding = detect_encoding_chain_stream(stream)

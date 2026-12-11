@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from array import array
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from agrobr import constants
 
 from . import models
+
+if TYPE_CHECKING:
+    import numpy as np
 
 TEXTO = pd.Series([""]).dtype
 
@@ -35,6 +40,20 @@ class ZarcBuffers:
         self.integers["registro_origem"].append(origin)
         for name, value in zip(models.DEC_COLS, record.riscos, strict=True):
             self.integers[name].append(-1 if value is None else value)
+
+    def extend(
+        self,
+        text: Mapping[str, Sequence[str]],
+        integers: Mapping[str, Sequence[int | None] | np.ndarray],
+    ) -> None:
+        for name, values in text.items():
+            self.text[name].extend(values)
+        for name, numbers in integers.items():
+            column = self.integers[name]
+            converted = pd.array(numbers, dtype="Int64").to_numpy(
+                dtype=column.typecode, na_value=-1
+            )
+            column.frombytes(converted.tobytes())
 
     def frame(self) -> pd.DataFrame:
         columns: dict[str, pd.Series] = {}

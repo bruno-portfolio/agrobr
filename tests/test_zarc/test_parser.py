@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import inspect
 import io
+import json
+import random
+import typing
+from collections import Counter
 from pathlib import Path
 
 import pandas as pd
@@ -9,7 +14,7 @@ import pytest
 from agrobr import constants, contracts
 from agrobr.exceptions import InvalidParameterError, ParseError
 from agrobr.normalize import encoding
-from agrobr.zarc import parser, query
+from agrobr.zarc import _buffers, models, parser, query
 from tests.helpers import zarc_csv
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -296,6 +301,32 @@ def test_lotes_nunca_passam_do_tamanho_e_somam_a_tabua(batch_rows):
     assert details == bundle.details
 
 
+def _colunas(frame):
+    text = {name: frame[name].tolist() for name in constants.ZARC_STRING_COLUMNS}
+    integers = {
+        name: [None if pd.isna(value) else int(value) for value in frame[name]]
+        for name in constants.ZARC_INTEGER_COLUMNS
+    }
+    return text, integers
+
+
+def test_buffers_extend_igual_a_append():
+    golden = parser.parse_tabua_risco(GOLDEN.read_bytes())
+    nulo = parser.parse_tabua_risco(zarc_csv([{"dec1": "", "dec36": ""}]))
+    buffers = _buffers.ZarcBuffers()
+    buffers.extend(*_colunas(golden))
+    buffers.extend(*_colunas(nulo))
+    esperado = pd.concat([golden, nulo], ignore_index=True)
+    assert esperado["dec1"].isna().any()
+    pd.testing.assert_frame_equal(buffers.frame(), esperado, check_exact=True)
+
+
+def test_dois_defeitos_vence_o_primeiro_do_arquivo():
+    content = zarc_csv([{}, {"dec1": "NA"}]) + b'"unterminated'
+    with pytest.raises(ParseError, match="Registro 2, linha física 3: dec1"):
+        parser.parse_tabua_risco(content)
+
+
 def test_arquivo_segue_aberto_e_varre_de_novo():
     stream = io.BytesIO(GOLDEN.read_bytes())
     first = parser.parse_tabua_risco_arquivo(stream)
@@ -324,3 +355,307 @@ def test_encoding_do_arquivo_igual_ao_dos_bytes(content):
     stream = io.BytesIO(content)
     stream.seek(5)
     assert encoding.detect_encoding_chain_stream(stream) == encoding.detect_encoding_chain(content)
+
+
+def _varrer(content, chunk_rows, *, por_registro=False, **kwargs):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(constants, "ZARC_PARSE_CHUNK_ROWS", chunk_rows)
+        if por_registro:
+            patch.setattr(parser, "_fatorar", lambda *_: None)
+        try:
+            frames, details = _lotes(io.BytesIO(content), **kwargs)
+        except (ParseError, InvalidParameterError) as exc:
+            return type(exc), str(exc)
+    return frames, json.dumps(details, ensure_ascii=False)
+
+
+def _mesmo_resultado(content, chunk_rows, **kwargs):
+    rapido = _varrer(content, chunk_rows, **kwargs)
+    oraculo = _varrer(content, chunk_rows, por_registro=True, **kwargs)
+    if isinstance(oraculo[0], type) or isinstance(rapido[0], type):
+        assert rapido == oraculo
+        return oraculo
+    assert rapido[1] == oraculo[1]
+    assert len(rapido[0]) == len(oraculo[0])
+    for obtido, esperado in zip(rapido[0], oraculo[0], strict=True):
+        pd.testing.assert_frame_equal(obtido, esperado, check_exact=True)
+    return oraculo
+
+
+def _tabua_sintetica():
+    riscos = ["0", "20", " 20 ", "", "50", "30", "40"]
+    safras = [("2026", "2027")] * 4 + [("2025", "2026"), ("", "PERENE")]
+    rows = [
+        {
+            "Nome_cultura": ["Soja", " Soja ", "Milho 2ª Safra"][i % 3],
+            "UF": ["MT", "SP", "RS", "SP"][i % 4],
+            "geocodigo": ["5107925", "3511409"][i % 2],
+            "municipio": ["Sorriso", "Santa Rita D'Oeste", "Lençóis"][i % 3],
+            "Cod_Solo": ["1", " 1 ", "12", "12", "3"][i % 5],
+            "Cod_Ciclo": ["22", " 22 ", "21", "22", "20", "22", "13"][i % 7],
+            "SafraIni": safras[i % 6][0],
+            "SafraFin": safras[i % 6][1],
+            **{name: riscos[(i + k) % 7] for k, name in enumerate(constants.ZARC_RISK_COLUMNS)},
+        }
+        for i in range(23)
+    ]
+    linhas = zarc_csv(rows).splitlines(keepends=True)
+    return b"".join([*linhas[:14], b"\n", *linhas[14:]])
+
+
+TABUAS = {"golden": GOLDEN.read_bytes, "sintetica": _tabua_sintetica}
+CONSULTAS = {
+    "nenhuma": None,
+    "uf": {"uf": "SP"},
+    "cultura_uf": {"produto": "soja", "uf": "RS"},
+    "municipio": {"municipio": "3511409"},
+    "solo_ciclo": {"solo": 12, "ciclo": 22},
+}
+
+
+LOTE_E_PEDACO = [
+    (None, 1),
+    (None, 5),
+    (None, 10_000),
+    (1, 5),
+    (4, 5),
+    (4, 10_000),
+    (100, 1),
+    (100, 5),
+]
+VARREDURAS = [
+    (tabua, consulta, batch_rows, chunk_rows)
+    for tabua in TABUAS
+    for consulta in CONSULTAS
+    for batch_rows, chunk_rows in (
+        LOTE_E_PEDACO if consulta == "nenhuma" else [(None, 10_000), (2, 5), (100, 1)]
+    )
+]
+
+
+@pytest.mark.parametrize("tabua,consulta,batch_rows,chunk_rows", VARREDURAS)
+def test_vetorizado_igual_ao_por_registro(tabua, consulta, batch_rows, chunk_rows):
+    filtro = CONSULTAS[consulta]
+    seletor = None if filtro is None else query.build_query(**filtro)
+    frames, _ = _mesmo_resultado(TABUAS[tabua](), chunk_rows, query=seletor, batch_rows=batch_rows)
+    assert sum(map(len, frames))
+
+
+DEFEITOS = {
+    "branco": "branco",
+    "largura": "largura",
+    "decendio_faltando": "curta",
+    "cultura_vazia": {"Nome_cultura": " "},
+    "cod_cultura_vazio": {"Cod_Cultura": ""},
+    "portaria_vazia": {"Portaria": ""},
+    "codigo_textual": {"Cod_NM": "nan"},
+    "geocodigo": {"geocodigo": "123"},
+    "uf": {"UF": "ZZ"},
+    "ciclo": {"Cod_Ciclo": "23"},
+    "solo": {"Cod_Solo": "1.5"},
+    "decendio_espaco": {"dec36": " "},
+    "decendio_fora": {"dec1": "21"},
+    "decendio_largo": {"dec2": "２０"},
+    "safra_anual": {"SafraIni": "2026", "SafraFin": "2028"},
+    "safra_sem_inicio": {"SafraIni": "", "SafraFin": "2027"},
+    "safra_do_recurso": {"SafraIni": "2025", "SafraFin": "2026"},
+    "dois_campos": {"UF": "ZZ", "dec36": "NA"},
+}
+
+
+def _com_defeito(defeito, posicao):
+    rows = [{"dec1": "20" if i % 2 else "0", "UF": "SP" if i % 3 else "MT"} for i in range(15)]
+    if isinstance(defeito, dict):
+        rows[posicao - 1] = {**rows[posicao - 1], **defeito}
+    linhas = zarc_csv(rows).splitlines(keepends=True)
+    if defeito == "branco":
+        linhas.insert(posicao, b"\n")
+    elif defeito == "largura":
+        linhas[posicao] = linhas[posicao].rstrip(b"\n") + b";x\n"
+    elif defeito == "curta":
+        linhas[posicao] = linhas[posicao].rsplit(b";", 1)[0] + b"\n"
+    return b"".join(linhas)
+
+
+@pytest.mark.parametrize("posicao", [1, 8, 15])
+@pytest.mark.parametrize("defeito", list(DEFEITOS))
+def test_defeito_por_regra_mesmo_erro(defeito, posicao):
+    resultado = _mesmo_resultado(
+        _com_defeito(DEFEITOS[defeito], posicao),
+        5,
+        query=query.build_query(uf="MT"),
+        expected_safra="2026/2027",
+    )
+    if defeito == "branco":
+        assert '"blank_physical_lines": 1' in resultado[1]
+    else:
+        assert resultado[0] is ParseError
+        assert f"Registro {posicao}" in resultado[1]
+
+
+def _estado(headers):
+    return parser._Varredura(
+        _buffers.ZarcBuffers(),
+        [Counter() for _ in models.DEC_COLS],
+        Counter(),
+        Counter(),
+        {},
+        {name: {} for name in headers},
+        {},
+    )
+
+
+SORTEIO = {
+    "Cod_Ciclo": ["20", " 22 ", "21", "23", "x"],
+    "Cod_Solo": ["1", "12", "4"],
+    "UF": ["MT", "SP", "ZZ"],
+    "geocodigo": ["5107925", "123"],
+    "Nome_cultura": ["Soja", " "],
+    "Cod_NM": ["", "12", "nan"],
+    "dec1": ["0", "20", "", " 20 ", "21", "NA", " "],
+    "dec36": ["0", "50", "", "21", "1.0"],
+    "SafraIni/SafraFin": [("2026", "2027"), ("2025", "2026"), ("2026", "2028"), ("", "PERENE")],
+}
+
+
+def _valido_por_registro(rows, headers, expected_safra):
+    lines = list(range(2, len(rows) + 2))
+    try:
+        list(
+            parser._por_registro(_estado(headers), rows, lines, headers, None, expected_safra, None)
+        )
+    except ParseError:
+        return False
+    return True
+
+
+def test_certificado_equivale_ao_modelo():
+    sorteio = random.Random(0)
+    headers = list(constants.ZARC_CSV_COLUMNS)
+    base = dict(
+        zip(headers, zarc_csv().decode("utf-8-sig").splitlines()[1].split(";"), strict=True)
+    )
+    estado = _estado(headers)
+    certificados: Counter[bool] = Counter()
+    for _ in range(300):
+        rows = []
+        for _ in range(sorteio.randint(1, 4)):
+            row = dict(base)
+            for name, pool in SORTEIO.items():
+                value = sorteio.choice(pool) if sorteio.random() < 0.12 else pool[0]
+                if name == "SafraIni/SafraFin":
+                    row["SafraIni"], row["SafraFin"] = value
+                else:
+                    row[name] = value
+            rows.append([row[name] for name in headers])
+        fatores = parser._fatorar(rows, headers)
+        assert fatores is not None
+        certificado = parser._certificar(estado, fatores, "2026/2027")
+        assert certificado == _valido_por_registro(rows, headers, "2026/2027"), rows
+        certificados[certificado] += 1
+    assert min(certificados[True], certificados[False]) >= 50
+
+
+def _validadores_anotados(tipo):
+    for parte in typing.get_args(tipo):
+        if callable(getattr(parte, "func", None)):
+            yield parte.func
+        else:
+            yield from _validadores_anotados(parte)
+
+
+def test_modelo_so_tem_safra_como_regra_entre_campos():
+    decorators = models.ZarcRecord.__pydantic_decorators__
+    assert set(decorators.model_validators) == {"season"}
+    assert not decorators.validators and not decorators.root_validators
+    funcoes = [decorator.func for decorator in decorators.field_validators.values()]
+    for field in models.ZarcRecord.model_fields.values():
+        funcoes += [item.func for item in field.metadata if callable(getattr(item, "func", None))]
+        funcoes += list(_validadores_anotados(field.annotation))
+    assert {models._integer, models._risk} <= set(funcoes)
+    assert len(funcoes) == len(decorators.field_validators) + 3
+    assert all(len(inspect.signature(funcao).parameters) == 1 for funcao in funcoes)
+
+
+def test_valor_ja_visto_invalido_em_outra_coluna():
+    erro = _mesmo_resultado(zarc_csv([{}, {"Cod_Ciclo": "21"}, {"dec1": "21"}]), 1)
+    assert erro[0] is ParseError
+    assert "Registro 3, linha física 4: dec1" in erro[1]
+
+
+def test_par_de_safra_valido_em_partes_e_invalido_junto():
+    content = zarc_csv(
+        [
+            {"SafraIni": "2026", "SafraFin": "2027"},
+            {"SafraIni": "2025", "SafraFin": "2026"},
+            {"SafraIni": "2025", "SafraFin": "2027"},
+        ]
+    )
+    erro = _mesmo_resultado(content, 1)
+    assert erro[0] is ParseError
+    assert "Registro 3, linha física 4: SafraIni/Fin" in erro[1]
+
+
+@pytest.mark.parametrize(
+    "coluna,limpo,filtro,erro",
+    [
+        ("dec1", "0", None, "dec1"),
+        ("UF", "MT", None, "uf"),
+        ("municipio", "Sorriso", None, None),
+        ("Nome_cultura", "Soja", {"produto": "soja"}, None),
+    ],
+)
+def test_nul_depois_do_valor_limpo_igual_ao_por_registro(coluna, limpo, filtro, erro):
+    rows = [{coluna: limpo}, {coluna: limpo + "\0x"}, {coluna: limpo}]
+    seletor = None if filtro is None else query.build_query(**filtro)
+    resultado = _mesmo_resultado(zarc_csv(rows), 10_000, query=seletor)
+    if erro is None:
+        assert sum(map(len, resultado[0]))
+    else:
+        assert resultado[0] is ParseError
+        assert f"Registro 2, linha física 3: {erro}" in resultado[1]
+
+
+@pytest.mark.parametrize("batch_rows", [0, -1])
+def test_lote_menor_que_um_recusado_antes_de_ler(batch_rows):
+    with pytest.raises(InvalidParameterError, match="batch_rows"):
+        next(parser.iter_tabua_risco(io.BytesIO(b""), batch_rows=batch_rows))
+
+
+def test_lexemas_numericos_equivalentes_com_filtro_de_solo():
+    rows = [
+        {"Cod_Solo": solo, "dec1": risco, "Cod_Ciclo": ciclo}
+        for solo, risco, ciclo in [
+            (" 1 ", "040", "20"),
+            ("01", " 20 ", "020"),
+            ("1", "20", " 20 "),
+            ("12", "050", "20"),
+            ("001", "0", "20"),
+        ]
+    ]
+    frames, _ = _mesmo_resultado(zarc_csv(rows), 10_000, query=query.build_query(solo=1))
+    assert sum(map(len, frames)) == 4
+
+
+def test_decendio_vazio_na_coluna_inteira_do_pedaco():
+    rows = [{"dec5": "" if i < 3 else "20", "dec6": "" if i >= 3 else "0"} for i in range(6)]
+    frames, details = _mesmo_resultado(zarc_csv(rows), 3, batch_rows=2)
+    assert '"dec5": {"values": {"20": 3}, "empty_count": 3' in details
+
+
+def test_textos_parecidos_com_nulo_preservados():
+    marcas = ["NA", "nan", "None", "<NA>", "null"]
+    rows = [{"municipio": marca, "Produtividade": marca} for marca in marcas]
+    frames, _ = _mesmo_resultado(zarc_csv(rows), 10_000)
+    assert frames[0]["municipio"].tolist() == marcas
+
+
+@pytest.mark.parametrize("filtro", [None, {"uf": "SP"}])
+def test_pedacos_rapidos_e_lentos_alternados_com_lote_atravessando(filtro):
+    rows = [{"UF": "SP" if i % 2 else "MT"} for i in range(14)]
+    linhas = zarc_csv(rows).splitlines(keepends=True)
+    content = b"".join([*linhas[:5], b"\n", *linhas[5:11], b"\n", *linhas[11:]])
+    seletor = None if filtro is None else query.build_query(**filtro)
+    frames, details = _mesmo_resultado(content, 3, query=seletor, batch_rows=2)
+    assert '"blank_physical_lines": 2' in details
+    assert len(frames) > 1
